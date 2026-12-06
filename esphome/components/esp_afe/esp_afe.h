@@ -230,6 +230,9 @@ class EspAfe final : public Component, public AudioProcessor {
 
   ~EspAfe() override;
 
+ private:
+  static int effective_feed_task_stack_size(int requested, const afe_config_t *config);
+
  protected:
   // Derive aec_mode_t from afe_type + afe_mode
   aec_mode_t derive_aec_mode_() const;

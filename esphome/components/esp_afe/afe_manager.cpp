@@ -41,7 +41,7 @@ template<typename Setting> static void configure_gmf_stack_memory(Setting &, boo
 // generic 3 KiB default is suitable for other graphs, not this AEC path.
 // Keep the larger allocation local to the algorithm that requires it and
 // preserve explicitly configured larger stacks.
-static int effective_feed_task_stack_size(int requested, const afe_config_t *config) {
+int EspAfe::effective_feed_task_stack_size(int requested, const afe_config_t *config) {
   if (config != nullptr && config->aec_init &&
       (config->aec_mode == AEC_MODE_VOIP_LOW_COST || config->aec_mode == AEC_MODE_VOIP_HIGH_PERF)) {
     return std::max(requested, 8192);
