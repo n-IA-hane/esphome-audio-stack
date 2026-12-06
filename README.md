@@ -1085,8 +1085,6 @@ live in [Intercom](https://github.com/n-IA-hane/esphome-intercom/tree/main/yamls
 - [ESP-SR AFE: channel roles and processing](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 - [ESP-SR AEC: microphone and playback reference](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
 
-<a id="upgrading-to-2026100"></a>
-
 ## Upgrading from 2026.11.0 to 2026.12.0
 
 1. **Upgrade the builder to ESPHome 2026.11.0 or newer.** Refresh the Audio Stack
@@ -1116,6 +1114,8 @@ and [AFE configuration reference](esphome/components/esp_afe/README.md#configura
 for defaults, ranges and memory policies. Existing public microphone/speaker
 interfaces and asynchronous start/stop ownership remain in place. If coming
 from an older release, apply the earlier migration below first.
+
+<a id="upgrading-to-2026100"></a>
 
 ## Upgrading from 2026.10.2 to 2026.11.0
 
