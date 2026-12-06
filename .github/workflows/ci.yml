@@ -96,18 +96,69 @@ jobs:
           python-version: "3.14"
       - name: Install official ESPHome
         run: python -m pip install "esphome @ https://github.com/esphome/esphome/archive/${{ env.ESPHOME_SOURCE_REF }}.tar.gz"
+      - name: Prepare the selected example from the checked-out source
+        env:
+          EXAMPLE: ${{ matrix.example }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          from esphome.config import read_config
+          from esphome.core import CORE
+          from esphome.loader import get_component
+
+          checkout = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=checkout, text=True).strip()
+          assert head == os.environ['GITHUB_SHA'], 'The compile checkout differs from the event source'
+          subprocess.run(['git', 'diff', '--exit-code', '--', 'esphome/components'], cwd=checkout, check=True)
+          example = checkout / 'examples' / (os.environ['EXAMPLE'] + '.yaml')
+          original = example.read_text()
+          remote = 'github://n-IA-hane/esphome-audio-stack@main'
+          assert original.count(remote) == 1, 'Expected one distributed component source'
+          component_root = checkout / 'esphome/components'
+          directory = Path(os.environ['RUNNER_TEMP']) / 'audio-optional' / os.environ['EXAMPLE']
+          directory.mkdir(parents=True, exist_ok=True)
+          configuration = directory / 'device.yaml'
+          configuration.write_text(original.replace(remote, json.dumps({'type': 'local', 'path': str(component_root)})))
+          (directory / 'secrets.yaml').write_text('wifi_ssid: test-network\nwifi_password: test-password\n')
+          CORE.config_path = configuration
+          validated = read_config({})
+          assert validated is not None, 'The checkout-backed example did not validate'
+          loaded = {}
+          for name in validated['external_components'][0]['components']:
+              path = Path(get_component(name).module.__file__).resolve()
+              assert path == component_root / name / '__init__.py', 'A component loaded outside the checkout'
+              loaded[name] = {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+          evidence = checkout / 'test-results'
+          evidence.mkdir(exist_ok=True)
+          (evidence / 'optional-audio-source.json').write_text(json.dumps({
+              'head': head,
+              'component_tree': subprocess.check_output(['git', 'rev-parse', 'HEAD:esphome/components'], cwd=checkout, text=True).strip(),
+              'example': str(example.relative_to(checkout)),
+              'example_sha256': hashlib.sha256(example.read_bytes()).hexdigest(),
+              'configuration_sha256': hashlib.sha256(configuration.read_bytes()).hexdigest(),
+              'loaded_components': loaded,
+          }, indent=2) + '\n')
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'CI_CONFIGURATION={configuration}\n')
+          PY
       - name: Compile the selected microphone delivery example
         env:
           EXAMPLE: ${{ matrix.example }}
         run: |
           mkdir -p test-results
-          printf 'wifi_ssid: test-network\nwifi_password: test-password\n' > examples/secrets.yaml
           set -o pipefail
-          python -m esphome compile "examples/${EXAMPLE}.yaml" 2>&1 | tee test-results/optional-audio.log
+          python -m esphome compile "$CI_CONFIGURATION" 2>&1 | tee test-results/optional-audio.log
       - name: Preserve firmware build evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: optional-audio-firmware-${{ matrix.example }}
-          path: test-results/optional-audio.log
+          path: |
+            test-results/optional-audio.log
+            test-results/optional-audio-source.json
           if-no-files-found: error
