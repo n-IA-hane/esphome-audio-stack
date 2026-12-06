@@ -158,9 +158,11 @@ def test_esp_afe_uses_current_espressif_afe_dependencies() -> None:
         "elements/gmf_ai_audio",
     )
     assert {"name": "espressif/esp-sr", "ref": "2.6.0"} in afe_dependencies
+    assert {"name": "espressif/esp-dl", "ref": "3.3.15"} in afe_dependencies
     assert not (AFE / "idf_components" / "gmf_ai_audio").exists()
     assert 'ref="0.8.3"' not in init
     assert {"name": "espressif/esp-sr", "ref": "2.6.0"} in aec_dependencies
+    assert {"name": "espressif/esp-dl", "ref": "3.3.15"} in aec_dependencies
     assert 'ref="^2.4.4"' not in aec_init
     assert 'name="espressif/esp-dsp"' not in init + aec_init
     assert 'path=source' in init

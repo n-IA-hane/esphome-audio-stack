@@ -75,6 +75,8 @@ async def to_code(config):
     # devices do not need the full GMF pipeline or codec stack. Track the
     # current 2.x line for Espressif's full-duplex AEC fixes.
     add_idf_component(name="espressif/esp-sr", ref="2.6.0")
+    # ESP-SR 2.6.0 needs the registration API removed in ESP-DL 3.3.16.
+    add_idf_component(name="espressif/esp-dl", ref="3.3.15")
 
 
 @automation.register_action(

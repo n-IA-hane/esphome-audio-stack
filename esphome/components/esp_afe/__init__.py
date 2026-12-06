@@ -331,6 +331,8 @@ async def to_code(config):
             path="elements/gmf_ai_audio",
         )
     add_idf_component(name="espressif/esp-sr", ref="2.6.0")
+    # ESP-SR 2.6.0 needs the registration API removed in ESP-DL 3.3.16.
+    add_idf_component(name="espressif/esp-dl", ref="3.3.15")
     add_idf_component(
         name="esp_sr_model_selection",
         path=str(Path(__file__).parent / "idf_components" / "esp_sr_model_selection"),
