@@ -1,18 +1,43 @@
 # Changelog
 
-## 2026.12.0-dev
+## 2026.12.0
+
+Stable release notes prepared for publication. Changes since stable **2026.11.0**.
+
+### TX DMA completion and ownership
+
+- Drain TX completions again after acquiring a free staging slot. A DMA EOF can
+  release that slot while the writer waits; retiring its completion before the
+  next submission prevents a completion/refill race without enlarging buffers.
+- Report TX failure reasons from their detecting owner, including ISR-side
+  descriptor/completion failures and task-side admission failures. Retain the
+  playback generation and DMA ownership checks; diagnostics do not replace them.
+- Keep IRAM attributes on the ISR definitions, avoiding conflicting declaration
+  attributes while preserving interrupt-code placement.
+- Extend host regressions for repeated TX recycling, owner-specific failure
+  diagnostics and their lifecycle fixtures.
+- Wake blocked playback writers when the speaker becomes ready, gains space,
+  resets or fails. Prevent a write from the previous playback generation from
+  entering a freshly reset buffer.
+
+### AFE dependency and worker configuration
+
+- Pin ESP-DL **3.3.15** alongside ESP-SR **2.6.0** for CMake registration
+  compatibility. The existing official GMF AI Audio pin is unchanged.
+- Share the effective AFE feed-stack policy between manager setup and
+  diagnostics. VOIP low/high AEC modes retain at least 8192 bytes and preserve
+  larger configured stacks; other modes keep their configured size.
+- Optional firmware CI now compiles the checked-out component source rather
+  than resolving another branch's components.
+- Expose configuration-worker and diagnostic-capture core, priority and stack
+  settings, and independent placement of the speaker PCM ring. Configuration
+  dumps report worker stack placement and available stack headroom.
+
+### Offline capture analysis
 
 - Add offline capture analysis with per-channel peak, RMS, rail-hit fractions,
   transport coverage and explicit stage-level comparisons. Exclude synthetic
   gap padding and retain optional board/gain annotations without device work.
-Changes since stable **2026.11.0**.
-
-- Wake blocked playback writers when the speaker becomes ready, gains space,
-  resets or fails. Prevent a write from the previous playback generation from
-  entering a freshly reset buffer.
-- Expose configuration-worker and diagnostic-capture core, priority and stack
-  settings, and the placement of the speaker staging buffer. Configuration
-  dumps report worker stack placement and available stack headroom.
 
 ### ESP32-S3 microphone input timing
 
@@ -86,10 +111,13 @@ Changes since stable **2026.11.0**.
 
 ### Updating
 
-The `dev` branch now accepts ESPHome **2026.11.0 or newer** on ESP32-S3
-and ESP32-P4. The 2026.11.0 release includes the native microphone callback
-and DMA capture-time helper used by Audio Stack. Refresh the `dev` sources
-and rebuild with the updated configuration validator.
+Audio Stack 2026.12.0 requires ESPHome **2026.11.0 or newer** on ESP32-S3
+and ESP32-P4. ESPHome 2026.11.0 includes the native microphone callback
+and DMA capture-time helper used by Audio Stack. Refresh the Audio Stack source
+selected by your device profile and rebuild with the updated validator. Existing
+board wiring, codec calibration and public microphone/speaker interfaces remain supported.
+
+[Upgrade from 2026.11.0](README.md#upgrading-from-2026110-to-2026120).
 
 Host and configuration regressions cover this stabilization checkpoint. They
 do not establish device interrupt timing, acoustic performance or firmware

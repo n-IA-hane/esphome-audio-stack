@@ -2,7 +2,10 @@
 
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
-[Stable release 2026.11.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.11.0) uses the coordinated `main` sources.
+This checkout prepares the **2026.12.0 stable release**. See the
+[2026.12.0 release notes](CHANGELOG.md#2026120) and
+[upgrade from 2026.11.0](#upgrading-from-2026110-to-2026120).
+Publication and release tags are separate from this documentation preparation.
 
 **Capture the microphone and play the speaker at the same time, even on a
 single shared I2S bus. Feed echo-cancelled microphone audio to Micro Wake Word,
@@ -40,10 +43,10 @@ Word and OTA providers included in ESPHome. This repository supplies the bus,
 codec and optional processing components; it does not override those ESPHome
 providers.
 
-[Previous stable 2026.10.2](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.10.2)
+[Previous stable 2026.11.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.11.0)
 | [Changelog](CHANGELOG.md)
 
-The `dev` branch requires ESPHome **2026.11.0 or newer** on ESP32-S3 and
+Audio Stack 2026.12.0 requires ESPHome **2026.11.0 or newer** on ESP32-S3 and
 ESP32-P4. To install the minimum supported release, run:
 
 ```sh
@@ -1084,6 +1087,36 @@ live in [Intercom](https://github.com/n-IA-hane/esphome-intercom/tree/main/yamls
 
 <a id="upgrading-to-2026100"></a>
 
+## Upgrading from 2026.11.0 to 2026.12.0
+
+1. **Upgrade the builder to ESPHome 2026.11.0 or newer.** Refresh the Audio Stack
+   external components selected by your device profile, validate the YAML, then
+   rebuild and upload. Updating Home Assistant does not update ESP firmware.
+2. Keep the board's verified bus pins, sample rates, TDM slots and codec gains.
+   No new YAML field is mandatory. On ES7210, `codec.input.ref_gain_db` sets the
+   analog gain of the selected `ref_channel` before processing; it is separate
+   from microphone gain. Keep a working reference calibration rather than
+   copying a value from another board.
+3. Keep the component-selected dependencies together: ESP-SR **2.6.0**, ESP-DL
+   **3.3.15**, and the pinned official GMF AI Audio provider. Remove conflicting
+   local dependency overrides unless you are qualifying that specific source set.
+4. `speaker_buffer_in_psram` controls the speaker PCM ring independently of
+   `buffers_in_psram`. Its default is `true`, preferring PSRAM with internal
+   fallback; `false` requests internal RAM. DMA storage remains separate. The
+   four `esp_afe.reconfigure_task_*` options configure the parked AFE
+   configuration worker, not the feed/fetch processing tasks. Their defaults
+   need no additional declarations in an existing profile.
+5. Recheck capture, playback and concurrent consumers on the finished device.
+   TX completion handling now drains completions after acquiring a staging slot,
+   preventing a completion/refill race without increasing the DMA buffers.
+   Optional adaptive volume and PCM capture remain opt-in.
+
+See the [Audio Stack configuration reference](esphome/components/esp_audio_stack/README.md#configuration-options)
+and [AFE configuration reference](esphome/components/esp_afe/README.md#configuration-options)
+for defaults, ranges and memory policies. Existing public microphone/speaker
+interfaces and asynchronous start/stop ownership remain in place. If coming
+from an older release, apply the earlier migration below first.
+
 ## Upgrading from 2026.10.2 to 2026.11.0
 
 1. **Use ESPHome 2026.10.0 or newer**, then rebuild and upload the firmware.
@@ -1137,15 +1170,16 @@ are tracked by this repository's own history.
 Dependencies selected by the current component sources:
 
 - `esp_codec_dev` `2.0.0-beta5` when a hardware codec is configured;
-- `esp_audio_effects` `1.4.3` for conversion, with `1.3.0~1` for the supported
+- `esp_audio_effects` `1.4.4` for conversion, with `1.3.0~1` for the supported
   pre-v3 ESP32-P4 engineering-sample path;
-- `esp-sr` `2.6.0` for AEC/AFE; the wrappers no longer add a separate direct
+- `esp-sr` `2.6.0` and `esp-dl` `3.3.15` for AEC/AFE, including the CMake
+  registration interface used by ESP-SR; the wrappers no longer add a separate direct
   `esp-dsp` constraint, though dependencies can still bring DSP transitively;
 - AFE's `gmf_ai_audio` from official `espressif/esp-gmf`, pinned in
   [the component configuration](esphome/components/esp_afe/__init__.py) to
   `5adde3e2a214d643635ae036e30c2fa5e89f41b3` by default.
 
-The current development dependency is official GMF AI Audio 1.1.2, whose manifest
+The 2026.12.0 dependency is official GMF AI Audio 1.1.2, whose manifest
 accepts ESP-SR 2.6.*; the DSP dependency remains pinned to 2.6.0. The AFE adapter
 uses official manager callbacks directly. Earlier qualification records used
 compatibility-fork commit `b1e077aa5fd34e937752712f94b1a515d459b116`; those records

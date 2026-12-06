@@ -7,7 +7,7 @@ Word facade, but moves low-level audio ownership to the ESP-IDF and Espressif
 audio libraries: `esp_driver_i2s`, `esp_codec_dev`, `esp_audio_effects`
 and, through optional processors, ESP-SR/GMF AFE.
 
-The development provider requires ESPHome 2026.11.0 or newer on ESP32-S3 and
+The 2026.12.0 provider requires ESPHome 2026.11.0 or newer on ESP32-S3 and
 ESP32-P4. The microphone uses the native `AudioCapture` callback and DMA
 capture-time helper included in that release.
 
@@ -420,6 +420,7 @@ Split-bus constraints:
 | `dma_desc_num` | int | auto | Omitted: two TX descriptors; RX starts at six and retains its capture headroom policy. An explicit value (2-16) sets TX and the RX starting count. Tune only from measured latency/underrun evidence. |
 | `dma_frame_num` | int | auto | Frames per DMA descriptor (64-4092). Omitted means a rate/layout-derived value near 10 ms, clamped to IDF limits. A valid explicit divisor of the processing quantum is preserved; incompatible values are aligned with a log message. |
 | `buffers_in_psram` | bool | false | Move component-owned frame buffers (RX scratch, speaker frame scratch, processor interleave, mic/ref/output buffers) to PSRAM where possible. DMA descriptors and I2S driver buffers remain internal. Saves internal heap on full builds at the cost of PSRAM traffic. |
+| `speaker_buffer_in_psram` | bool | `true` | Prefer PSRAM for the persistent speaker PCM ring, with internal-RAM fallback. Set `false` for internal RAM. Independent of `buffers_in_psram`; it does not move DMA descriptors or driver/staging storage. |
 | `audio_task_stack_in_psram` | bool | false | Place the audio task's configured stack in PSRAM through ESPHome's PSRAM task-stack helper. This recovers approximately `task_stack_size` bytes of internal allocation at the cost of slower accesses. Enable only after measuring internal pressure and per-frame worst case. Requires `psram`; keep `false` when the target already has headroom. |
 | `aec_reference` | string | `ring_buffer` | Mono-mode AEC reference source for no-codec setups. `ring_buffer` is the Espressif/ADF TYPE2-style software reference: speaker TX is staged in a bounded ring before being fed to the processor. `previous_frame` is a lighter custom mode that reuses the prior TX frame, with no ring buffer and no delay tuning. Ignored when `use_stereo_aec_reference` or `use_tdm_reference` is true. |
 | `aec_reference_buffer_ms` | int | 80 | Capacity of the AEC reference ring buffer in milliseconds (32 to 500). Only used with `aec_reference: ring_buffer`. Larger values reserve more memory; actual delay depends on queued samples, not capacity alone. |
@@ -531,6 +532,14 @@ esp_audio_stack:
 | `es8374` | yes | yes | Codec-dev supported ADC/DAC codec. |
 | `es8389` | yes | yes | Codec-dev supported ADC/DAC codec; `use_mclk` and `no_dac_ref` are passed through. |
 | `aw88298` | no | yes | Amplifier/DAC, default I2C address `0x36`; accepts `pa_gain`, `pa_voltage` and `codec_dac_voltage`; optional `reset_pin` supports ESPHome GPIO output pins, including IO expanders. |
+
+For `codec.input.type: es7210`, `ref_channel` selects the physical ADC channel
+used for playback feedback. `codec.input.ref_gain_db` is an optional analog gain
+for that channel, from **0 to 37.5 dB**, default **0 dB**. It is applied only when
+`ref_channel` is declared and is independent of `codec.input.gain_db`, which
+sets microphone gain. The channel must match the board's wiring; a TDM reference
+slot does not identify an analog ADC input by itself. Existing saved hardware
+gain controls can restore their values over these initial board defaults.
 
 AW88298 accepts `pa_gain` in dB (default `30`), `pa_voltage` in volts
 (default `5`), and `codec_dac_voltage` in volts (default `3.3`) directly on the

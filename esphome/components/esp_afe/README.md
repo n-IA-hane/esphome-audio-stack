@@ -218,13 +218,21 @@ esp_afe:
 | `ringbuf_size` | int | `8` | Requested ESP-SR internal ring size in frames (2-32). The single-mic configuration normalizes values below 16 to 16 for stable feed/fetch cadence. Larger values trade memory and latency for tolerance. |
 | `feed_task_core` | int | `0` | GMF manager feed-task core. |
 | `feed_task_priority` | int | `5` | GMF manager feed-task priority. |
-| `feed_task_stack_size` | int | `3072` | GMF manager feed-task stack size in bytes. |
+| `feed_task_stack_size` | int | `3072` | GMF manager feed-task stack size in bytes. AEC in VOIP low/high modes uses at least 8192 bytes; larger configured values are preserved. Setup and diagnostics use the same effective policy. |
 | `fetch_task_core` | int | `1` | GMF manager fetch-task core. |
 | `fetch_task_priority` | int | `5` | GMF manager fetch-task priority. |
 | `fetch_task_stack_size` | int | `3072` | GMF manager fetch-task stack size in bytes. |
+| `reconfigure_task_core` | int | `0` | AFE configuration-worker core: `0` or `1`, or `-1` for no affinity. |
+| `reconfigure_task_priority` | int | `4` | Configuration-worker priority, from 1 to 23. |
+| `reconfigure_task_stack_size` | int | `12288` | Configuration-worker stack size in bytes, from 4096 to 32768. |
+| `reconfigure_task_stack_memory` | string | `auto` | `auto` prefers PSRAM when IDF permits external task stacks, with internal fallback. `internal` requests internal RAM. `psram` requires the PSRAM component and fails worker allocation rather than falling back internally. |
 | `feed_buf_in_psram` | bool | `false` | Retained for fallback scratch placement. GMF profiles assemble every feed block in the input ring and allocate no separate feed scratch buffer. Use `feed_ring_in_psram` for that storage. |
 | `feed_ring_in_psram` | bool | `false` | Place the complete-frame feed bridge ring in PSRAM. Internal is faster; PSRAM may recover internal headroom. |
 | `fetch_ring_in_psram` | bool | `false` | Place the complete-frame output bridge ring in PSRAM. Internal is faster; PSRAM may recover internal headroom. |
+
+The four `reconfigure_task_*` settings apply only to the `afe_reinit`
+configuration worker. It is created on demand and parks between requests.
+Feed/fetch processing tasks retain their own settings and memory policy.
 
 > **Buffer placement guidance**: defaults are tuned for the fastest Core 0
 > audio path. Dual-mic voice profiles usually keep
@@ -759,9 +767,10 @@ see the repository `THIRD_PARTY_NOTICES.md`.
 
 AEC and AFE select ESP-SR 2.6.0 explicitly. Direct manager callbacks are official
 GMF APIs and do not require the fork's external-output callback extension.
-The development default is official `espressif/esp-gmf` commit
+The 2026.12.0 default is official `espressif/esp-gmf` commit
 `5adde3e2a214d643635ae036e30c2fa5e89f41b3` (GMF AI Audio 1.1.2), whose manifest
-accepts ESP-SR 2.6.*. The DSP dependency stays pinned to ESP-SR 2.6.0.
+accepts ESP-SR 2.6.*. The DSP dependency stays pinned to ESP-SR 2.6.0, with
+ESP-DL 3.3.15 selected for the CMake registration interface used by that release.
 The manager settings keep feed/fetch stacks internal on P4 and in PSRAM on S3.
 Existing channel mapping, mode choices and external MWW processing are unchanged.
 
@@ -773,7 +782,7 @@ the same GMF component; it does not select a second AFE implementation.
 
 Earlier qualification records used compatibility-fork commit
 `b1e077aa5fd34e937752712f94b1a515d459b116`; retain their original source identities.
-No local `gmf_source` override is needed for the current development dependency.
+No local `gmf_source` override is needed for the selected dependency.
 Native callback/lifecycle tests exercise the
 adapter, but they do not qualify device scheduling, acoustic cancellation or
 playback quality. Keep firmware and device evidence tied to the exact source set.
