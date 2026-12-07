@@ -2,7 +2,7 @@
 
 ## 2026.12.0
 
-Stable release notes prepared for publication. Changes since stable **2026.11.0**.
+Changes since stable **2026.11.0**.
 
 ### TX DMA completion and ownership
 

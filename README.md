@@ -2,10 +2,9 @@
 
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
-This checkout prepares the **2026.12.0 stable release**. See the
+Current stable: **[2026.12.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.0)**. See the
 [2026.12.0 release notes](CHANGELOG.md#2026120) and
 [upgrade from 2026.11.0](#upgrading-from-2026110-to-2026120).
-Publication and release tags are separate from this documentation preparation.
 
 **Capture the microphone and play the speaker at the same time, even on a
 single shared I2S bus. Feed echo-cancelled microphone audio to Micro Wake Word,
