@@ -364,8 +364,10 @@ RX queue age, TX DMA latency or the converter's delay.
 [Onju Voice measurements](https://github.com/n-IA-hane/esphome-audio-stack/issues/19)
 showed different delays across starts on a shared I2S bus. The software
 reference is saved after queuing a TX period. Hardware plays it later.
-`aec_reference_buffer_ms` sets capacity and does not impose a fixed delay.
-Increasing it cannot by itself compensate for variation between starts.
+`aec_reference_buffer_ms` requests storage capacity. The ring holds at least
+four processor frames. For 512 samples at 16 kHz, requesting 80 ms allocates
+128 ms. The startup log shows both values. Neither value measures the current
+delay, and extra storage alone cannot compensate for variation between starts.
 When length 4 leaves audible echo, compare length 8 if memory and CPU allow.
 Keep the same filter while comparing modes. Avoid the
 [reported length 6 startup problem](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)

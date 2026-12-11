@@ -338,7 +338,8 @@ bool ESPAudioStack::allocate_audio_buffers_(AudioTaskCtx &ctx) {
         this->release_audio_buffers_();
         return false;
       }
-      ESP_LOGI(TAG, "AEC reference: ring_buffer (%zu bytes, %ums capacity)", rb_bytes,
+      const size_t capacity_ms = rb_bytes * 1000 / (output_rate * sizeof(int16_t));
+      ESP_LOGI(TAG, "AEC reference: ring_buffer (%zu bytes, %zums capacity, %ums requested)", rb_bytes, capacity_ms,
                (unsigned) this->aec_ref_buffer_ms_);
     }
 #endif

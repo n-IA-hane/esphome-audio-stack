@@ -191,3 +191,44 @@ int main(){
     cpp.write_text(code)
     subprocess.run(['g++', '-std=c++17', str(cpp), '-o', str(exe)], check=True, capture_output=True, text=True)
     subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+
+
+def test_reference_diagnostics_report_the_allocated_ring_capacity(tmp_path):
+    pipeline = (ROOT / "audio_pipeline.cpp").read_text()
+    allocation = method(pipeline, "if (!ctx.use_stereo_aec_ref && !ctx.use_tdm_ref && !this->aec_ref_ring_buffer_)")
+    source = tmp_path / "reference_capacity.cpp"
+    source.write_text(r"""
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#define ESP_LOGI(tag,...) std::snprintf(log,sizeof(log),__VA_ARGS__)
+struct Context {bool use_stereo_aec_ref=false,use_tdm_ref=false; size_t input_frame_bytes=1024,ratio=3;};
+struct Stack {
+ uint32_t sample_rate_=48000,aec_ref_buffer_ms_=80;
+ bool aec_ref_ring_in_psram_=false;
+ size_t aec_ref_ring_buffer_=0;
+ char log[128]{};
+ size_t create_internal(size_t bytes,const char *){return bytes;}
+ size_t create_prefer_psram(size_t bytes,const char *){return bytes;}
+ void release_audio_buffers_(){assert(false);}
+ bool allocate(Context ctx){
+""" + allocation + r"""
+   return true;
+ }
+};
+int main(){
+ Stack base;
+ assert(base.allocate({}));
+ assert(base.aec_ref_ring_buffer_==4096);
+ assert(std::strstr(base.log,"128ms capacity"));
+ Stack large;
+ large.aec_ref_buffer_ms_=200;
+ assert(large.allocate({}));
+ assert(large.aec_ref_ring_buffer_==6400);
+ assert(std::strstr(large.log,"200ms capacity"));
+}
+""")
+    binary = tmp_path / "reference_capacity"
+    subprocess.run(["g++", "-std=c++17", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True, timeout=10)
