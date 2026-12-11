@@ -1,0 +1,15 @@
+# Experimental audio fragment for an existing StickS3 board configuration.
+# The board must already own M5PM1 power and speaker control on its I2C bus.
+packages:
+  codec_feedback: !include
+    file: es8311-feedback.yaml
+    vars:
+      codec_bus: ${stick_i2c_id}
+      external_mclk: true
+
+esp_audio_stack:
+  i2s_mclk_pin: GPIO18
+  i2s_bclk_pin: GPIO17
+  i2s_lrclk_pin: GPIO15
+  i2s_din_pin: GPIO16
+  i2s_dout_pin: GPIO14

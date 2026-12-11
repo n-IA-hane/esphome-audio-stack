@@ -371,6 +371,59 @@ Keep the same filter while comparing modes. Avoid the
 [reported length 6 startup problem](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)
 on affected hardware. The analysis changes no device settings.
 
+### Experimental M5Stack board examples
+
+These are audio fragments for an existing ESP32-S3 ESP-IDF project with octal
+PSRAM and the `esp_audio_stack` and `esp_aec` components available. The
+[shared ES8311 configuration](../examples/boards/es8311-feedback.yaml) uses
+one microphone on the left and digital DAC feedback on the right. It starts
+with 12 dB microphone gain for measurement. This does not change the default
+on any other board. The 48 kHz bus feeds the 16 kHz standalone processor.
+Use the resulting `processed_mic` and `audio_out` IDs in existing consumers.
+
+Keep the selected board fragment and `es8311-feedback.yaml` in the same
+directory. Choose one package and remove conflicting I2S and codec owners.
+Both fragments have configuration and C++ generation tests. Amplifier
+operation, audio, available memory and wake-word quality require testing on
+the actual hardware.
+
+| Board | SDA / SCL | BCLK / WS | ESP DIN / DOUT | Clock and speaker |
+| --- | --- | --- | --- | --- |
+| [AtomS3R with Atomic Voice Base](https://docs.m5stack.com/en/core/AtomS3R-AI_Chatbot) | 38 / 39 | 8 / 6 | 7 / 5 | ES8311 derives its clock from BCLK. The package controls amplifier enable through PI4IOE5V6408 at 0x43, pin 0. |
+| [StickS3](https://docs.m5stack.com/en/core/StickS3) | 47 / 48 | 17 / 15 | 16 / 14 | MCLK is GPIO18. The board's M5PM1 controls the AW8737 through its speaker pulse output. |
+
+**AtomS3R** uses the [Voice Base package](../examples/boards/atoms3r-voice-base.yaml).
+It declares the external I2C bus separately from the display and sensors.
+The [vendor library](https://github.com/m5stack/M5Atomic-EchoBase/blob/0d4e074127903d5d2b2a466c7d766584c32f7da8/src/M5EchoBase.cpp)
+documents the clock and expander. Verify the amplifier goes idle during
+microphone-only operation.
+
+```yaml
+packages:
+  voice_audio: !include examples/boards/atoms3r-voice-base.yaml
+```
+
+**StickS3** uses the [StickS3 package](../examples/boards/sticks3.yaml).
+Keep the existing board power-management setup. ESPHome 2026.11 does not
+include an M5PM1 driver. The fragment requires a board configuration that
+already enables and controls the speaker. Replace `board_i2c` with that
+configuration's bus ID. Never drive the PMIC's speaker pin as ESP GPIO3.
+
+```yaml
+packages:
+  stick_audio: !include
+    file: examples/boards/sticks3.yaml
+    vars:
+      stick_i2c_id: board_i2c
+```
+
+These examples were written against the board pin maps and this component's
+schema. The [AtomS3R](https://github.com/masayoshikuroda/esphome_components/blob/1b89ac0c3d417d2e81c54813d8ed2f750c6319e0/base/atoms3r-intercom.yaml)
+and [StickS3](https://github.com/masayoshikuroda/esphome_components/blob/1b89ac0c3d417d2e81c54813d8ed2f750c6319e0/base/sticks3-intercom.yaml)
+community profiles by masayoshikuroda informed the initial gain comparison.
+Their [Apache 2.0 license](https://github.com/masayoshikuroda/esphome_components/blob/1b89ac0c3d417d2e81c54813d8ed2f750c6319e0/LICENSE)
+applies to the linked profiles. No third-party drivers are bundled.
+
 ### Optional native AFE output capture
 
 The normal configuration omits `esp_audio_capture`, keeps `telemetry: false`

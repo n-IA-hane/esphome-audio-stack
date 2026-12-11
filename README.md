@@ -330,6 +330,10 @@ ES8311, ES8388, ES8374 and ES8389 are supported input/output codec choices;
 ES7210 is input-only. Declaring a supported chip cannot compensate for incorrect
 wiring, amplifier enable polarity or an incompatible board clock arrangement.
 
+The [experimental M5Stack audio examples](docs/AUDIO_TUNING.md#experimental-m5stack-board-examples)
+cover AtomS3R with Atomic Voice Base and the StickS3 audio path. StickS3
+requires an existing board power-management configuration.
+
 ## 4. Add echo cancellation
 
 Full duplex means capture and playback can run together. It does **not** mean

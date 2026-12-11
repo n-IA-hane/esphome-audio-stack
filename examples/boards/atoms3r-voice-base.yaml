@@ -1,0 +1,36 @@
+# Experimental AtomS3R with Atomic Voice Base. See docs/AUDIO_TUNING.md.
+packages:
+  codec_feedback: !include
+    file: es8311-feedback.yaml
+    vars:
+      codec_bus: voice_i2c
+      external_mclk: false
+
+i2c:
+  - id: voice_i2c
+    sda: GPIO38
+    scl: GPIO39
+
+pi4ioe5v6408:
+  - id: voice_io
+    i2c_id: voice_i2c
+    address: 0x43
+
+output:
+  - platform: gpio
+    id: voice_amp
+    pin:
+      pi4ioe5v6408: voice_io
+      number: 0
+      mode:
+        output: true
+
+esp_audio_stack:
+  i2s_bclk_pin: GPIO8
+  i2s_lrclk_pin: GPIO6
+  i2s_din_pin: GPIO7
+  i2s_dout_pin: GPIO5
+  on_amplifier_required:
+    - output.turn_on: voice_amp
+  on_amplifier_idle:
+    - output.turn_off: voice_amp

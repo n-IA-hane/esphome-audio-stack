@@ -1,0 +1,44 @@
+# Shared one-microphone ES8311 path for the board fragments in this directory.
+# Supply codec_bus and a board-specific clock policy through !include vars.
+esp_aec:
+  id: echo_canceller
+  mode: sr_low_cost
+  filter_length: 4
+
+esp_audio_stack:
+  id: audio_bus
+  processor_id: echo_canceller
+  sample_rate: 48000
+  output_sample_rate: 16000
+  bits_per_sample: 16
+  num_channels: 2
+  rx_slot_mode: stereo
+  mic_channel: left
+  use_stereo_aec_reference: true
+  reference_channel: right
+  buffers_in_psram: true
+  codec:
+    i2c_id: ${codec_bus}
+    input:
+      type: es8311
+      address: 0x18
+      use_mclk: ${external_mclk}
+      no_dac_ref: false
+      gain_db: 12  # Starting value for these examples. Check the raw mic before raising it.
+    output:
+      type: es8311
+      address: 0x18
+      use_mclk: ${external_mclk}
+      no_dac_ref: false
+
+microphone:
+  - platform: esp_audio_stack
+    esp_audio_stack_id: audio_bus
+    id: processed_mic
+
+speaker:
+  - platform: esp_audio_stack
+    esp_audio_stack_id: audio_bus
+    id: audio_out
+    sample_rate: 48000
+    bits_per_sample: 16
