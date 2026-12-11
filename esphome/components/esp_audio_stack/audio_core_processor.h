@@ -84,7 +84,8 @@ class AudioProcessor {
   ///                1 = mono (input_samples contiguous samples)
   ///                2 = interleaved stereo [mic1_0, mic2_0, mic1_1, mic2_1, ...]
   /// @param in_ref  reference input (speaker loopback), input_samples. May be nullptr.
-  /// @param out     output buffer, output_samples
+  /// @param out     output buffer, output_samples. Initialize every sample even
+  ///                when returning false. The caller publishes the full frame.
   /// @param mic_channels_in  how many mic channels are interleaved in in_mic
   /// @return true if processed by DSP, false if not processed (implementation
   ///         may emit silence rather than raw audio)

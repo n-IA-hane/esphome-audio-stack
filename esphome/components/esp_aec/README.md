@@ -98,7 +98,7 @@ small-sample detection counts are not product guarantees.
 | `setup()` / `dump_config()` / `get_setup_priority()` | Standard ESPHome component lifecycle. |
 | `bool is_initialized() const` | True when the esp-sr AEC handle is ready. |
 | `FrameSpec frame_spec() const` | Frame size and channel layout that `process()` expects. |
-| `bool process(mic, ref, out, mic_channels)` | Run one AEC frame. Returns false while the handle is unavailable. |
+| `bool process(mic, ref, out, mic_channels)` | Run one AEC frame. An unavailable processor or an unexpected ESP-SR output byte count returns false and supplies a full frame of silence to a valid output buffer. |
 | `FeatureControl feature_control(AudioFeature)` | `AEC` is `RESTART_REQUIRED`; everything else is `NOT_SUPPORTED`. |
 | `bool set_feature(AudioFeature, bool enabled)` | Currently returns `false`; standalone AEC has no per-feature live toggle. Use a mode reconfigure or the parent stack's explicit processor bypass. |
 | `ProcessorTelemetry telemetry() const` | Returns the default/empty telemetry record; standalone AEC does not publish frame or ring counters. |

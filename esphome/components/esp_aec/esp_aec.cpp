@@ -166,8 +166,7 @@ FrameSpec EspAec::frame_spec() const {
 }
 
 bool EspAec::process(const int16_t *in_mic, const int16_t *in_ref, int16_t *out, uint8_t mic_channels_in) {
-  // Single-mic only; mic_channels_in is interface boilerplate. The 10 ms cap
-  // serialises against reinit_(); on miss we emit silence, never raw mic audio.
+  // The audio task never waits for reinit_(). An unavailable frame is silent.
   const size_t frame_bytes = static_cast<size_t>(this->cached_frame_size_) * sizeof(int16_t);
   if (out == nullptr) {
     return false;
@@ -190,8 +189,14 @@ bool EspAec::process(const int16_t *in_mic, const int16_t *in_ref, int16_t *out,
     this->input_frame_[2 * i] = in_mic[i * mic_stride];
     this->input_frame_[2 * i + 1] = in_ref[i];
   }
-  size_t out_bytes = afe_aec_process(static_cast<afe_aec_handle_t *>(this->handle_), this->input_frame_, out);
-  return out_bytes == frame_bytes;
+  const size_t out_bytes = afe_aec_process(static_cast<afe_aec_handle_t *>(this->handle_), this->input_frame_, out);
+  if (out_bytes != frame_bytes) {
+    // The caller publishes the whole reused buffer even when process() returns false.
+    // ESP-SR reports bytes. A short frame can still contain the previous microphone samples.
+    memset(out, 0, frame_bytes);
+    return false;
+  }
+  return true;
 }
 
 FeatureControl EspAec::feature_control(AudioFeature feature) const {

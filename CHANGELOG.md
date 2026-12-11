@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Silence the complete standalone AEC frame when ESP-SR reports an unexpected
+  output byte count. This prevents a reused buffer from repeating old speech.
+
 ## 2026.12.0
 
 Changes since stable **2026.11.0**.
