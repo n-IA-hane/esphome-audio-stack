@@ -218,6 +218,15 @@ To mute AEC chatter without losing project-wide DEBUG: `logger.logs.esp_aec: INF
 
 ## Troubleshooting
 
+**Onju Voice stalls before the first audio frame.**
+On ESP32-S3, configuration validation warns about the combination of
+`sr_low_cost` and `filter_length: 6`. The [Onju Voice report](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)
+describes two stalls and a heap assertion on the next reboot with ESP-SR
+2.6.0. Keep a working configuration on affected hardware. The reporter
+confirmed lengths 4 and 8 worked. The [ESP-SR guide](https://docs.espressif.com/projects/esp-sr/en/latest/esp32/acoustic_echo_cancellation/README.html)
+recommends 4. The cause of the stall remains unconfirmed. The warning leaves
+the configured value unchanged and covers the configured startup mode only.
+
 **Echo cancellation does nothing.**
 Make sure `esp_audio_stack` actually links `processor_id: aec_processor`. The
 component initialises silently even when nobody references it.

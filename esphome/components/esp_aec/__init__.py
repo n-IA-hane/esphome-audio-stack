@@ -1,3 +1,5 @@
+import logging
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import psram
@@ -5,6 +7,8 @@ from esphome.components.esp32 import add_idf_component
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_SAMPLE_RATE, Framework
 from esphome.core import CORE
+
+_LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@n-IA-hane"]
 DEPENDENCIES = ["esp32"]
@@ -21,6 +25,15 @@ def _validate_esp32_variant(config):
         if variant not in _AEC_SUPPORTED_VARIANTS:
             raise cv.Invalid(
                 f"esp_aec requires {' or '.join(_AEC_SUPPORTED_VARIANTS)}, got {variant}"
+            )
+        # A reported stall precedes the first frame, so warn before flashing.
+        # The SDK documents a recommendation, not a power-of-two restriction.
+        if (variant == "ESP32S3" and config[CONF_MODE] == "sr_low_cost"
+                and config[CONF_FILTER_LENGTH] == 6):
+            _LOGGER.warning(
+                "Onju Voice users reported an audio stall with ESP-SR 2.6.0, "
+                "sr_low_cost and filter_length: 6. Use a known working length "
+                "on that board, such as 4. See esphome-audio-stack issue #18"
             )
     return config
 

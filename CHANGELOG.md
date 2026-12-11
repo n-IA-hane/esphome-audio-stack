@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Warn before flashing the ESP32-S3 standalone AEC settings associated with
+  [the Onju Voice stall](https://github.com/n-IA-hane/esphome-audio-stack/issues/18).
+  The cause of that stall remains under investigation.
+
 - Silence the complete standalone AEC frame when ESP-SR reports an unexpected
   output byte count. This prevents a reused buffer from repeating old speech.
 

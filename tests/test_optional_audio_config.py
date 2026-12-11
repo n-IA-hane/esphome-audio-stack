@@ -89,3 +89,25 @@ def test_optional_feature_composition(tmp_path, variant):
             assert (f"#define USE_ESP_AUDIO_STACK_{feature}" in defines) == (
                 variant != "default"
             )
+
+
+@pytest.mark.parametrize("mode,length,warn", [
+    ("sr_low_cost", 6, True),
+    ("sr_low_cost", 4, False),
+    ("sr_low_cost", 8, False),
+    ("sr_high_perf", 6, False),
+    ("sr_high_perf", 8, False),
+])
+def test_reported_onju_stall_warns_during_validation_without_forcing_a_new_length(tmp_path, mode, length, warn):
+    config = (ROOT / "examples/05-stereo-i2s-downmix.yaml").read_text()
+    config = config.replace("github://n-IA-hane/esphome-audio-stack@main", str(ROOT / "esphome/components"))
+    config = config.replace("!secret wifi_ssid", "test-network").replace("!secret wifi_password", "test-password")
+    config = config.replace("aec_reference: previous_frame", "aec_reference: ring_buffer")
+    config = config.replace("mode: fd_low_cost", f"mode: {mode}\n  filter_length: {length}")
+    path = tmp_path / "device.yaml"
+    path.write_text(config)
+    result = subprocess.run([sys.executable, "-m", "esphome", "config", str(path)],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert ("esphome-audio-stack issue #18" in result.stderr) is warn
+    assert f"filter_length: {length}" in result.stdout
