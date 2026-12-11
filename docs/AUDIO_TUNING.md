@@ -315,6 +315,62 @@ run settings. Neither is firmware telemetry or an automatic gain reading.
 The existing capture protocol, tap locations, device tasks and allocations
 are unchanged by the offline analysis.
 
+### Compare playback starts and tune one board
+
+Keep the same firmware, enclosure, speaker volume, microphone distance, wake
+model and test recording. Record each playback start separately and label
+the capture. Start with the settings that already work. Keep one unchanged
+reference capture and repeat each scene after a stop and restart.
+
+| Scene | Check | Change only after this check |
+| --- | --- | --- |
+| Quiet room, then near speech | Compare `raw_mic` and `processor_input`. Look for constant offsets, missing channels, low RMS and samples at the rails. | Set the analog microphone gain first. A clipped ADC stays clipped after digital attenuation. |
+| Speaker alone, fixed speech recording | Check `reference` activity and headroom. Compare echo in `processor_input` with residual speech in `processor_output`. | Verify the reference channel and timing before adjusting filter length. |
+| Speaker and nearby talker together | Listen for missing syllables at `processor_output` and `output`. Compare SR with FD at the same input level. | Keep the mode that preserves near speech and wake-word recognition while limiting echo. Adjust final microphone gain last. |
+| Wake word and Assist during playback | Compare detections and false starts, the complete reply, interruption and return to idle. | Retain only settings that also pass a duplex call, hangup and a second playback start. |
+
+Repeat with capture disabled to check its cost. Compare worst audio period,
+underruns, CPU load, largest internal DMA block, free PSRAM and loop latency.
+Record the USB or battery supply and any thermal or power limits. A quieter
+output during double-talk can mean lost speech. Avoid treating the reduction
+as echo cancellation without listening to the near-end voice.
+
+#### Measure the reference lead
+
+For standalone AEC, select `reference` and `processor_input` in the same
+capture. Run speaker-only playback with changing levels for several seconds.
+Use Python 3.12 or newer on the analysis computer.
+
+```sh
+python tools/capture_audio.py captures/start-01 --analyze --echo-delay
+python tools/capture_audio.py captures/start-02 --analyze --echo-delay
+```
+
+Compare `echo_delay.windows` in the two `analysis.json` files. Positive
+`lag_ms` means the microphone input follows the reference. The tool compares
+the RMS envelopes of matching mono 16 kHz, 16-bit streams at 1 ms steps in
+each complete two-second window. It checks lags from 0 to 250 ms. A partial
+last window is omitted. Gaps, drops, different generations and unmatched
+capture periods invalidate this comparison. Normal level analysis is still
+available without `--echo-delay`.
+
+A null lag means the reference was flat, the best correlation was below
+0.30, a separate peak outside 3 ms reached 95% of the best score, or the
+peak hit the search limit. These heuristics help screen ambiguous recordings.
+Try speech with pauses if a steady tone produces several similar peaks.
+The estimate combines buffering and the acoustic path. It cannot isolate
+RX queue age, TX DMA latency or the converter's delay.
+
+[Onju Voice measurements](https://github.com/n-IA-hane/esphome-audio-stack/issues/19)
+showed different delays across starts on a shared I2S bus. The software
+reference is saved after queuing a TX period. Hardware plays it later.
+`aec_reference_buffer_ms` sets capacity and does not impose a fixed delay.
+Increasing it cannot by itself compensate for variation between starts.
+When length 4 leaves audible echo, compare length 8 if memory and CPU allow.
+Keep the same filter while comparing modes. Avoid the
+[reported length 6 startup problem](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)
+on affected hardware. The analysis changes no device settings.
+
 ### Optional native AFE output capture
 
 The normal configuration omits `esp_audio_capture`, keeps `telemetry: false`

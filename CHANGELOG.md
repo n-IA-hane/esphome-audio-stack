@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add optional offline `--analyze --echo-delay` measurements of paired AEC
+  inputs and a [repeatable tuning sequence](docs/AUDIO_TUNING.md#compare-playback-starts-and-tune-one-board).
+
 - Warn before flashing the ESP32-S3 standalone AEC settings associated with
   [the Onju Voice stall](https://github.com/n-IA-hane/esphome-audio-stack/issues/18).
   The cause of that stall remains under investigation.

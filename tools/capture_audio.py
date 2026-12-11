@@ -245,7 +245,73 @@ def _analyze_stream(destination, point, fmt, records):
     }
 
 
-def analyze_capture(destination, metadata=None):
+def _echo_window(reference, microphone):
+    """Estimate a positive lag between the RMS envelopes of two seconds of PCM."""
+    def envelope(pcm):
+        return [math.sqrt(math.sumprod(samples, samples) / 16) for samples in struct.iter_unpack("<16h", pcm)]
+
+    source, received = envelope(reference), envelope(microphone)
+    # Use the same part of the reference at every lag. Remove DC from both
+    # envelopes so a loud constant tone or silence cannot create a strong match.
+    span = len(source) - 250
+    source = source[:span]
+    average = sum(source) / span
+    source = [sample - average for sample in source]
+    power = math.sumprod(source, source)
+    if not power:
+        return {"lag_ms": None, "correlation": None, "reason": "flat_reference"}
+    scores = []
+    for lag in range(251):
+        segment = received[lag:lag + span]
+        mean = sum(segment) / span
+        centered = [sample - mean for sample in segment]
+        scale = math.sqrt(power * math.sumprod(centered, centered))
+        scores.append(math.sumprod(source, centered) / scale if scale else 0.0)
+    peak = max(scores)
+    lag = scores.index(peak)
+    # A second similarly strong peak several milliseconds away is ambiguous.
+    other = max(value for index, value in enumerate(scores) if abs(index - lag) > 3)
+    result = {"lag_ms": None, "correlation": round(peak, 5)}
+    if peak < 0.3:
+        result["reason"] = "weak_match"
+    elif other >= 0.95 * peak:
+        result["reason"] = "ambiguous_match"
+    elif lag == 250:
+        result["reason"] = "search_limit"
+    else:
+        result["lag_ms"] = lag
+    return result
+
+
+def _echo_delay(destination, analysis, records):
+    """Compare only complete, matching reference and processor-input periods."""
+    points = ("reference", "processor_input")
+    for key in points:
+        stream = analysis["streams"].get(key)
+        if not stream or (stream["rate"], stream["channels"], stream["bits"]) != (16000, 1, 16):
+            raise ValueError("echo delay requires 16 kHz mono s16le reference and processor_input")
+        if (not analysis["capture_complete"] or stream["excluded_gap_frames"]
+                or stream["reported_dropped_max"] or stream["wav_frames"] < 32000):
+            raise ValueError("echo delay requires a complete capture of at least two seconds without gaps")
+    if len(records["reference"]) != len(records["processor_input"]):
+        raise ValueError("unpaired reference and processor input")
+    for ref, mic in zip(records["reference"], records["processor_input"], strict=True):
+        if (ref["position"] != mic["position"] or ref["frames"] != mic["frames"]
+                or any(record.get("generation") != analysis["capture_generation"]
+                       or type(record.get("timestamp_us")) is not int for record in (ref, mic))
+                or abs(ref["timestamp_us"] - mic["timestamp_us"]) * 32000 >= ref["frames"] * 1000000):
+            raise ValueError("reference and processor input do not share capture periods")
+    windows = []
+    with (wave.open(str(destination / "reference.wav"), "rb") as ref,
+          wave.open(str(destination / "processor_input.wav"), "rb") as mic):
+        for index in range(ref.getnframes() // 32000):
+            measurement = _echo_window(ref.readframes(32000), mic.readframes(32000))
+            windows.append({"start_s": 2 * index, **measurement})
+    return {"method": "RMS envelope correlation", "window_s": 2, "step_ms": 1,
+            "max_lag_ms": 250, "windows": windows}
+
+
+def analyze_capture(destination, metadata=None, *, echo_delay=False):
     """Analyze received frames only; zero padding for transport gaps is excluded."""
     destination = Path(destination)
     manifest = json.loads((destination / "manifest.json").read_text())
@@ -298,6 +364,8 @@ def analyze_capture(destination, metadata=None):
         else:
             comparison["reason"] = "different channel count or sample rate; no automatic channel mapping"
         result["level_comparisons"].append(comparison)
+    if echo_delay:
+        result["echo_delay"] = _echo_delay(destination, result, grouped)
     (destination / "analysis.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     return result
 
@@ -310,15 +378,19 @@ def main():
     parser.add_argument("--timeout", type=float, default=135)
     parser.add_argument("--analyze", action="store_true",
                         help="analyze existing manifest/WAVs offline; do not open a socket")
+    parser.add_argument("--echo-delay", action="store_true",
+                        help="with --analyze, estimate reference to processor input delay in two-second windows")
     parser.add_argument("--metadata", type=Path,
                         help="JSON object of board/gain settings; retained as user annotations")
     args = parser.parse_args()
+    if args.echo_delay and not args.analyze:
+        parser.error("--echo-delay requires --analyze")
     try:
         metadata = json.loads(args.metadata.read_text()) if args.metadata else None
         if metadata is not None and not isinstance(metadata, dict):
             raise ValueError("metadata must be a JSON object")
         if args.analyze:
-            result = analyze_capture(args.destination, metadata=metadata)
+            result = analyze_capture(args.destination, metadata=metadata, echo_delay=args.echo_delay)
             print(f"Analyzed {len(result['streams'])} PCM streams: {args.destination / 'analysis.json'}")
             return
         writer = CaptureWriter(args.destination, metadata=metadata)

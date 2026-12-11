@@ -378,9 +378,9 @@ Split-bus constraints:
   topology.
 - Put `i2s_lrclk_pin`, `i2s_bclk_pin`, `i2s_din_pin` and `i2s_dout_pin` inside
   `rx_bus` or `tx_bus`. Do not mix top-level bus pins with split-bus pins.
-- For physically separated mic/speaker clocks, start no-codec AEC tests with
-  `esp_aec.filter_length: 8`; this gives the adaptive filter a longer delay
-  tail without adding custom DSP.
+- On shared or separate clocks, [compare repeated playback starts](../../../docs/AUDIO_TUNING.md#measure-the-reference-lead)
+  before changing filter length. Length 8 can help with longer echo paths when
+  CPU and memory allow. Keep a working reference setting for comparison.
 
 ### Configuration Options
 

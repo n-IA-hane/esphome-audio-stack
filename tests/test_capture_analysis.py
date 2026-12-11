@@ -126,3 +126,58 @@ def test_offline_cli_never_binds_a_network_socket(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Analyzed 1 PCM streams" in result.stdout
     assert (tmp_path / "analysis.json").exists()
+
+
+def _echo_capture(path, *, defect=None):
+    import random
+
+    rng = random.Random(202612)
+    signals = {"reference": [], "processor_input": []}
+    for delay in (97, 129, 161):
+        reference = [rng.randrange(-15000, 15000) for _ in range(32000)]
+        signals["reference"].extend(reference)
+        signals["processor_input"].extend([0] * (delay * 16) + [-sample // 3 for sample in reference[:-delay * 16]])
+    writer = tool.CaptureWriter(path)
+    for point, samples in signals.items():
+        for seq, position in enumerate(range(0, len(samples), 512)):
+            if point == "processor_input" and defect == "gap" and seq == 5:
+                continue
+            block = samples[position:position + 512]
+            stamp = position * 1000000 // 16000
+            if point == "reference" and defect == "timing":
+                stamp += 32000
+            writer.record({
+                "v": 1, "point": tool.POINTS.index(point), "seq": seq, "position": position,
+                "timestamp_us": stamp, "generation": 9, "rate": 16000, "frames": len(block),
+                "channels": 1, "bits": 16, "dropped": int(defect == "drops"), "bytes": len(block)*2,
+            }, struct.pack(f"<{len(block)}h", *block))
+    writer.close(complete=defect != "incomplete")
+
+
+def test_offline_echo_delay_follows_three_different_starts_with_inverted_polarity(tmp_path):
+    _echo_capture(tmp_path)
+    assert "echo_delay" not in tool.analyze_capture(tmp_path)
+    result = subprocess.run([sys.executable, str(ROOT / "tools/capture_audio.py"), str(tmp_path),
+                             "--analyze", "--echo-delay", "--bind", "invalid.invalid"],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    windows = json.loads((tmp_path / "analysis.json").read_text())["echo_delay"]["windows"]
+    assert [row["start_s"] for row in windows] == [0, 2, 4]
+    assert [row["lag_ms"] for row in windows] == [97, 129, 161]
+    assert all(row["correlation"] > 0.99 for row in windows)
+
+
+@pytest.mark.parametrize("defect", ["gap", "timing", "drops", "incomplete"])
+def test_echo_delay_rejects_unpaired_audio(tmp_path, defect):
+    _echo_capture(tmp_path, defect=defect)
+    with pytest.raises(ValueError, match="complete capture|share capture periods"):
+        tool.analyze_capture(tmp_path, echo_delay=True)
+    assert not (tmp_path / "analysis.json").exists()
+
+
+def test_echo_delay_reports_ambiguous_or_silent_windows_without_guessing_a_lag():
+    silence = bytes(64000)
+    repeating = (struct.pack("<h", 900) * 80 + bytes(160)) * 200
+    assert tool._echo_window(silence, repeating)["lag_ms"] is None
+    assert tool._echo_window(repeating, silence)["reason"] == "weak_match"
+    assert tool._echo_window(repeating, repeating)["reason"] == "ambiguous_match"
