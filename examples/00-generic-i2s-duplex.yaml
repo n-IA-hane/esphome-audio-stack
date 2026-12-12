@@ -4,7 +4,7 @@
 # Add a consumer/player to record/play. This example does not start either.
 # Adding AEC/AFE later processes that 16 kHz mic without slowing the bus.
 esphome:                         # <-- Firmware identity and builder requirement.
-  min_version: 2026.10.0         # <-- Minimum supported ESPHome release.
+  min_version: 2026.12.0         # <-- Minimum supported ESPHome release.
   name: generic-i2s-duplex       # <-- Unique device/node name.
 
 esp32:                           # <-- Target hardware, adapt to the actual board.

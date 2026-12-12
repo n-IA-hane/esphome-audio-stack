@@ -2,7 +2,7 @@
 # Illustrative ES7210/ES8311 wiring only. Verify your board's pins and slot map.
 esphome:
   name: dual-mic-afe-bss
-  min_version: 2026.10.0
+  min_version: 2026.12.0
 esp32:
   board: esp32-s3-devkitc-1
   flash_size: 16MB

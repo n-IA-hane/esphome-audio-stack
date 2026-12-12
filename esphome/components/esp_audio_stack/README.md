@@ -7,9 +7,9 @@ Word facade, but moves low-level audio ownership to the ESP-IDF and Espressif
 audio libraries: `esp_driver_i2s`, `esp_codec_dev`, `esp_audio_effects`
 and, through optional processors, ESP-SR/GMF AFE.
 
-The 2026.12.0 provider requires ESPHome 2026.11.0 or newer on ESP32-S3 and
-ESP32-P4. The microphone uses the native `AudioCapture` callback and DMA
-capture-time helper included in that release.
+Development sources require ESPHome 2026.12.0 or newer on ESP32-S3 and
+ESP32-P4, including standalone installations. The microphone uses the native
+`AudioCapture` callback and DMA capture-time helper.
 
 This independently maintained ESPHome component integrates Espressif libraries so board YAMLs can cover shared
 codec buses, no-codec MEMS/amp builds, dual I2S buses, stereo speaker output,

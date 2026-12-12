@@ -82,22 +82,23 @@ button:
     assert len(set(parents)) == 1
 
 
-def test_component_rejects_retired_builder_before_hardware_validation(monkeypatch):
+@pytest.mark.parametrize("component", ["esp_audio_stack", "esp_aec", "esp_afe"])
+def test_component_rejects_retired_builder_before_hardware_validation(monkeypatch, component):
     """A standalone consumer gets the promised version error, not a C++ failure."""
     import importlib.util
     import esphome.config_validation as cv
 
     spec = importlib.util.spec_from_file_location(
-        'audio_stack_minimum_config', ROOT / 'esphome/components/esp_audio_stack/__init__.py'
+        f'{component}_minimum_config', ROOT / 'esphome/components' / component / '__init__.py'
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     minimum = module.CONFIG_SCHEMA.validators[0]
-    for version in ('2026.9.1', '2026.10.0', '2026.10.2'):
+    for version in ('2026.9.1', '2026.10.0', '2026.10.2', '2026.11.0', '2026.11.9'):
         monkeypatch.setattr(cv, 'ESPHOME_VERSION', version)
-        with pytest.raises(cv.Invalid, match='at least ESPHome version 2026.11.0'):
-            minimum({})
-    for version in ('2026.11.0', '2026.12.0.dev0', '2026.12.0', '2027.1.0'):
+        with pytest.raises(cv.Invalid, match='at least ESPHome version 2026.12.0'):
+            module.CONFIG_SCHEMA({})
+    for version in ('2026.12.0b3', '2026.12.0.dev0', '2026.12.0', '2027.1.0'):
         monkeypatch.setattr(cv, 'ESPHOME_VERSION', version)
         value = {}
         assert minimum(value) is value

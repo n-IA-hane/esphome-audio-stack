@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking change.** Upgrade to ESPHome 2026.12.0 or newer before
+  updating Audio Stack, `esp_aec` or `esp_afe`. This applies to standalone
+  configurations as well as Intercom packages. CI uses ESPHome 2026.12.0b3.
+
 - Support ESPHome 2026.12.0b3 speaker idle handling. Draining playback still
   releases the speaker request after the last DMA completion.
 - Update the AFE manager to GMF AI Audio 1.2.0 and both audio processors to

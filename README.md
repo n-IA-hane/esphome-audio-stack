@@ -45,12 +45,11 @@ providers.
 [Previous stable 2026.11.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.11.0)
 | [Changelog](CHANGELOG.md)
 
-Audio Stack 2026.12.0 requires ESPHome **2026.11.0 or newer** on ESP32-S3 and
-ESP32-P4. To install the minimum supported release, run:
-
-```sh
-python -m pip install "esphome==2026.11.0"
-```
+**Breaking change for the next release.** Audio Stack, `esp_aec` and `esp_afe`
+require ESPHome **2026.12.0 or newer**, including standalone installations.
+Upgrade the builder before updating the external components. CI uses ESPHome
+2026.12.0b3. The published Audio Stack 2026.12.0 release keeps its ESPHome
+2026.11.0 minimum.
 
 Use ESP-IDF and an ESP32-S3 or ESP32-P4 with PSRAM. Select the correct PSRAM mode
 and pins from your board's schematic. Published stable releases retain the core
