@@ -41,6 +41,20 @@ is selected. Some inert WakeNet symbols can remain linked by Espressif's supplie
 AFE library. This component does not patch the vendor library or add linker stubs
 to remove them.
 
+### What reaches Micro Wake Word
+
+The AFE sends its selected mono output (`result->data`) to the microphone
+pipeline. Micro Wake Word listens downstream. Its detection cannot tell the
+AFE which separated voice to follow. With WakeNet disabled, ESP-SR can
+[fall back to an echo-cancelled channel](https://github.com/espressif/esp-sr/issues/271#issuecomment-7028447621).
+Separated voices can exchange output positions during playback. A fixed
+output index is unreliable for tracking a speaker.
+
+This component sets `vad_model_name` to `nullptr`, which selects WebRTC VAD.
+Enabling `vad_enable_channel_trigger` does not install a VADNet model.
+[Check output selection](../../../docs/AUDIO_TUNING.md#compare-bss-output-selection-offline)
+before attributing any recognition change to separation.
+
 ## Microphone layout
 
 The default input format follows `mic_num`: `MR` for one microphone and `MMR`
@@ -207,7 +221,7 @@ esp_afe:
 | `vad_min_noise_ms` | int | `1000` | Minimum noise duration before VAD clears (64-60000 ms) |
 | `vad_delay_ms` | int | `128` | VAD state transition delay (0-60000 ms) |
 | `vad_mute_playback` | bool | `false` | When VAD detects speech, mute the speaker output to prevent acoustic feedback during voice commands. Useful for voice-assistant pipelines that play TTS while still listening. |
-| `vad_enable_channel_trigger` | bool | `false` | Per-channel VAD triggering (multi-mic setups). esp-sr exposes which mic channel detected the speech, useful for Speech Enhancement-aware downstream consumers. |
+| `vad_enable_channel_trigger` | bool | `false` | Request VAD-based output selection in ESP-SR. Support depends on the VAD backend and ESP-SR version. The reported output index does not identify a physical microphone. |
 | `continuous_vad` | bool | `false` | Allow VAD to keep the microphone/AFE path active without an external consumer. Use `true` when the `Voice Detected` binary sensor must work in standby; keep `false` when another consumer should own the mic lifecycle. |
 | `agc_compression_gain` | int | `9` | AGC compression gain in dB (0-30), also used by the dual-mic post-AFE stage |
 | `agc_target_level` | int | `3` | AGC target level (0-31, lower value = louder output), also used by the dual-mic post-AFE stage |
