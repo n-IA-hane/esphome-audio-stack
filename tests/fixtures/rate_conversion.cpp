@@ -39,10 +39,16 @@ int esp_ae_bit_cvt_process(esp_ae_bit_cvt_handle_t h,uint32_t n,void *in,void*ou
   for(size_t i=0;i<size_t(n)*h->channel;++i)static_cast<int16_t*>(out)[i]=static_cast<int32_t*>(in)[i]>>16;
   return 0;
 }
+unsigned interleaves=0, deinterleaves=0, interleaved_rate_calls=0;
+bool deinterleave_failure=false, rate_process_failure=false;
+const void *last_rate_input=nullptr;
 int esp_ae_intlv_process(unsigned channels,unsigned bits,uint32_t n,void **in,void*out){
+  ++interleaves;
   assert(bits==16);for(size_t i=0;i<n;++i)for(size_t c=0;c<channels;++c)static_cast<int16_t*>(out)[i*channels+c]=static_cast<int16_t*>(in[c])[i];return 0;
 }
 int esp_ae_deintlv_process(unsigned channels,unsigned bits,uint32_t n,void *in,void**out){
+  ++deinterleaves;
+  if(deinterleave_failure)return -3;
   assert(bits==16);for(size_t i=0;i<n;++i)for(size_t c=0;c<channels;++c)static_cast<int16_t*>(out[c])[i]=static_cast<int16_t*>(in)[i*channels+c];return 0;
 }
 enum esp_ae_rate_cvt_perf_type_t {ESP_AE_RATE_CVT_PERF_TYPE_MEMORY,ESP_AE_RATE_CVT_PERF_TYPE_SPEED};
@@ -61,18 +67,13 @@ int esp_ae_rate_cvt_get_max_out_sample_num(esp_ae_rate_cvt_handle_t h,uint32_t n
   return rate_query_failure ? -3 : 0;
 }
 int esp_ae_rate_cvt_process(esp_ae_rate_cvt_handle_t h,void*in,uint32_t n,void*out,uint32_t*count){
+  ++interleaved_rate_calls;
+  last_rate_input=in;
+  if(rate_process_failure)return -3;
   const auto ratio=h->src_rate/h->dest_rate;
   if(rate_extra && *count<=n/ratio)return -3;
   assert(*count==n/ratio+rate_extra);
-  static_cast<int16_t*>(out)[*count-1]=0;
+  static_cast<int16_t*>(out)[*count*h->channel-1]=0;
   *count=n/ratio-rate_short_frame;
   for(size_t i=0;i<*count;++i)for(size_t c=0;c<h->channel;++c)static_cast<int16_t*>(out)[i*h->channel+c]=static_cast<int16_t*>(in)[i*ratio*h->channel+c];return 0;
-}
-int esp_ae_rate_cvt_deintlv_process(esp_ae_rate_cvt_handle_t h,void**in,uint32_t n,void**out,uint32_t*count){
-  const auto ratio=h->src_rate/h->dest_rate;
-  if(rate_extra && *count<=n/ratio)return -3;
-  assert(*count==n/ratio+rate_extra);
-  for(size_t c=0;c<h->channel;++c)static_cast<int16_t*>(out[c])[*count-1]=0;
-  *count=n/ratio-rate_short_frame;
-  for(size_t i=0;i<*count;++i)for(size_t c=0;c<h->channel;++c)static_cast<int16_t*>(out[c])[i]=static_cast<int16_t*>(in[c])[i*ratio];return 0;
 }

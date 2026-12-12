@@ -20,10 +20,7 @@ def test_planar_matches_interleaved_without_reweaving_or_hot_allocation(tmp_path
     component = method(converter, "class MultiChannelAudioEffectsRateConverterImpl") + ";\n"
     pipeline = (COMPONENT / "audio_pipeline.cpp").read_text()
     staging = input_frame_header()
-    fixture = (ROOT / "tests/fixtures/rate_conversion.cpp").read_text().replace(
-        "int esp_ae_intlv_process(", "unsigned interleaves=0;\nint esp_ae_intlv_process(",
-    ).replace("  assert(bits==16);for(size_t i=0;i<n;++i)for(size_t c=0;c<channels;++c)static_cast<int16_t*>(out)[i*channels+c]",
-              "  ++interleaves;assert(bits==16);for(size_t i=0;i<n;++i)for(size_t c=0;c<channels;++c)static_cast<int16_t*>(out)[i*channels+c]")
+    fixture = (ROOT / "tests/fixtures/rate_conversion.cpp").read_text()
     planar = "bool process_planar(" in component
     program = fixture + f'\n#include "{COMPONENT / "audio_core_audio_utils.h"}"\n' + r'''
 using namespace esphome::esp_audio_stack;
@@ -79,12 +76,12 @@ int main(){
   }
   assert(observed[0]==observed[1]&&"planar conversion/conditioning must preserve every AFE role and padding sample");
   assert(mic[0]==mic[1]&&ref[0]==ref[1]);
-  assert(memory[0]==memory[1]+(ratio>1?count*sizeof(int16_t):0)&&"secondary plane must borrow the prepared destination");
+  assert(memory[0]==memory[1]&&"planar and interleaved delivery share the same conversion storage");
  }
  assert(allocations.empty());
 }
 '''
-    prepare = "assert(cvt.prepare(count*ratio,count,3,4,bits==32,primary,reference,2" + (",mode?secondary:nullptr" if planar else "") + "));"
+    prepare = "assert(cvt.prepare(count*ratio,count,3,4,bits==32));"
     interleaved = "bits==32?cvt.process_multi_32(wide.data(),count,4,offsets,secondary,primary,reference,2):cvt.process_multi(raw.data(),count,4,offsets,secondary,primary,reference,2)"
     planar_call = "bits==32?cvt.process_planar_32(wide.data(),count,4,offsets,primary,secondary,reference,2):cvt.process_planar(raw.data(),count,4,offsets,primary,secondary,reference,2)" if planar else interleaved
     convert = f"bool ok=mode?({planar_call}):({interleaved});assert(ok);"

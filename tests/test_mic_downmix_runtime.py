@@ -14,19 +14,15 @@ def converter(tmp_path_factory, request):
     source = (
         ROOT / "esphome/components/esp_audio_stack/audio_effects_rate_converter.cpp"
     ).read_text()
-    helpers = source[
-        source.index("namespace {") : source.index("}  // namespace")
-        + len("}  // namespace")
-    ]
-    start = source.index("class MultiChannelAudioEffectsRateConverterImpl {")
-    component = source[start : source.index("\n};", start) + 3]
+    header = (ROOT / "esphome/components/esp_audio_stack/esp_audio_stack.h").read_text()
+    declarations = header[header.index("class AudioEffectsRateConverterImpl;"):header.index("/// Full-duplex I2S")]
+    implementation = source[source.index("namespace {"):source.index("#endif  // esp-audio-libs headers available")]
     cpp = path / "conversion.cpp"
     cpp.write_text(
         (ROOT / "tests/fixtures/rate_conversion.cpp").read_text()
-        + "\n"
-        + helpers
-        + "\n"
-        + component
+        + "\n#include <memory>\n#define USE_ESP_AUDIO_STACK_MULTI_RX\n"
+        + declarations
+        + implementation
         + r"""
 int16_t value(unsigned slot,unsigned frame){return int16_t((slot%2 ? -1 : 1)*(300*(slot+1)+7*frame));}
 int main(int argc,char**argv){
@@ -40,15 +36,20 @@ int main(int argc,char**argv){
 #endif
   uint8_t offsets[3]={2,0,1};if(stride==2){offsets[0]=1;offsets[1]=0;}if(mics==1&&ref)offsets[1]=1;
   {
-    MultiChannelAudioEffectsRateConverterImpl c;
+    MultiChannelAudioEffectsRateConverter c;
     c.init(ratio,channels,16000*ratio,16000,3,1,false);
     std::vector<int16_t> in16(count*ratio*stride),mono(count+2,12345),interleaved(count*mics,12345),reference(count+2,12345);
     std::vector<int32_t> in32(in16.size());
-    assert(c.prepare(count*ratio,count,channels,stride,bits==32,
-                     borrow?mono.data()+1:nullptr,borrow&&ref?reference.data()+1:nullptr,mics));
+    if(borrow)
+      assert(c.prepare(count*ratio,count,channels,stride,bits==32,mono.data()+1,ref?reference.data()+1:nullptr,mics));
+    else
+      assert(c.prepare(count*ratio,count,channels,stride,bits==32));
     if(memory){
       size_t expected=(bits==32 ? count*ratio*stride*2 : 0);
-      if(ratio>1)expected+=count*ratio*channels*2+count*(channels-(borrow?1+ref:0))*2;
+      if(ratio>1){
+        expected+=count*channels*sizeof(int16_t);
+        if(stride!=channels)expected+=count*ratio*channels*sizeof(int16_t);
+      }
       assert(live_bytes()==expected&&"only necessary conversion buffers may be allocated");
     }
     for(unsigned i=0;i<count*ratio;++i)for(unsigned ch=0;ch<stride;++ch){in16[i*stride+ch]=value(ch,i);in32[i*stride+ch]=int32_t(value(ch,i))*65536+17;}
@@ -104,9 +105,10 @@ def test_delivery_preserves_samples_reference_and_preallocated_work(
 
 @pytest.mark.parametrize("bits", [16, 32])
 @pytest.mark.parametrize("ratio", [1, 3])
-def test_conversion_allocates_only_needed_scratch(converter, bits, ratio):
+@pytest.mark.parametrize("stride", [3, 4])
+def test_conversion_allocates_only_needed_scratch(converter, bits, ratio, stride):
     result = subprocess.run(
-        [str(converter), str(bits), str(ratio), "2", "1", "1"],
+        [str(converter), str(bits), str(ratio), "2", "1", "1", str(stride)],
         capture_output=True,
         text=True,
     )
@@ -117,7 +119,7 @@ def test_conversion_allocates_only_needed_scratch(converter, bits, ratio):
 @pytest.mark.parametrize("ratio", [1, 3])
 def test_codec_free_left_right_slots_reuse_same_converter(converter, bits, ratio):
     result = subprocess.run(
-        [str(converter), str(bits), str(ratio), "2", "0", "0", "2"],
+        [str(converter), str(bits), str(ratio), "2", "0", "1", "2"],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr

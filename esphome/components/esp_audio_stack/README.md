@@ -562,14 +562,14 @@ a codec-dev supported option, not as a hidden generic stack behavior.
 
 Audio Stack selects the configured microphone and reference slots directly from each RX frame. Espressif `esp_audio_effects` handles sample rate conversion, bit depth conversion and interleaving. This branch intentionally does not keep a selectable in-tree conversion backend.
 
-The dependency is pinned to `esp_audio_effects` 1.4.4. Espressif's
+The default dependency is `esp_audio_effects` 1.4.6. Espressif's
 [1.4.4 changelog](https://github.com/espressif/esp-adf-libs/blob/cdd882e606e6341c3cfc55f3255ad0f45d0b1ef9/esp_audio_effects/CHANGELOG.md)
 identifies a resampler wrap overflow with variable frame sizes. P4 profiles
 with `engineering_sample: true` retain `1.3.0~1`, because the 1.4 series
 requires revision 3.0 instructions. This update does not raise the supported
 minimum chip revision.
 
-The version change was checked with the real vendor libraries on an ESP32-S3,
+The earlier 1.4.4 update was checked with the real vendor libraries on an ESP32-S3,
 using the same application and a separate silent diagnostic workload:
 
 - 16/32-bit source PCM and 1/2/3 independent channels.
@@ -588,8 +588,9 @@ included in normal firmware.
 |-----------|----------|
 | `esp_ae_rate_cvt` | Bus-rate mic/reference frames to processor rate. Multi-channel RX uses one handle so mic/ref latency stays coupled. |
 | `esp_ae_bit_cvt` | 32-bit I2S samples to 16-bit processor PCM on RX, and 16-bit speaker PCM to 32-bit bus slots on TX. |
-| `esp_ae_rate_cvt_deintlv_process` | Resample the selected microphone and reference channels together from separate input buffers. |
-| `esp_ae_intlv_process` | Interleaved-only dual-mic processor input, TDM TX slot layout and mono-speaker duplication onto a stereo STD TX bus. Planar-capable AFE input keeps separate channels. True `speaker_channels: 2` STD output is already interleaved by ESPHome and is written directly. |
+| `esp_ae_rate_cvt_process` | Resample packed microphone and reference samples together, directly from RX when every enabled slot is used. |
+| `esp_ae_deintlv_process` | Split the resulting frames into separate microphone and reference planes in processor order. |
+| `esp_ae_intlv_process` | Duplicate a mono speaker signal onto a stereo STD TX bus. |
 | `esp_ae_ch_cvt` | Stereo speaker downmix to mono when a software AEC reference is needed. |
 
 The selected primitives are logged at boot in `dump_config()`:
@@ -626,7 +627,14 @@ DMA timing rather than to an intermediate buffer.
   from that packed frame into processor order. A slot enabled only for level
   monitoring contributes to the RX stride but stays out of the resampler.
 - With rate conversion enabled, `buffers_in_psram` controls the placement of
-  component-owned conversion buffers. The converter queries Espressif for the
+  component-owned conversion buffers. The three-channel 16-bit path at 48 kHz
+  passes 768 samples per channel directly to the resampler. At 16 kHz, the
+  S3 library requests capacity for 384 samples per channel (2,304 bytes) and
+  delivers 256. Planar output goes directly to the processor buffers. Extra
+  monitored slots require a packing pass before resampling. Downmix and
+  partial output use a strided read after conversion.
+
+- The converter queries Espressif for the
   required output capacity and reuses the buffers across frames. I2S DMA
   buffers stay in internal RAM. The separate `rate_cvt_perf_type` setting
   controls the library's CPU and memory trade-off.

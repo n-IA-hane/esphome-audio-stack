@@ -151,15 +151,7 @@ bool ESPAudioStack::allocate_audio_buffers_(AudioTaskCtx &ctx) {
 #ifdef USE_ESP_AUDIO_STACK_MULTI_RX
     if (have_rx && (ctx.use_tdm_bus || ctx.use_stereo_aec_ref || ctx.rx_slot_mode_stereo)) {
       ready = this->rx_rate_converter_.prepare(ctx.bus_frame_size, ctx.input_frame_size, ctx.rx_rate_converter_channels,
-                                               ctx.use_tdm_bus ? ctx.rx_slot_count : 2, ctx.i2s_bps == 4,
-                                               this->prealloc_mic_buffer_, this->prealloc_spk_ref_buffer_,
-#ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
-                                               2);
-#else
-                                               ctx.processor_mic_channels,
-                                               ctx.processor_planar_input && ctx.processor_mic_channels > 1
-                                                   ? this->prealloc_processor_mic_buffer_ : nullptr);
-#endif
+                                               ctx.use_tdm_bus ? ctx.rx_slot_count : 2, ctx.i2s_bps == 4);
       rx_prepared = true;
     }
 #endif

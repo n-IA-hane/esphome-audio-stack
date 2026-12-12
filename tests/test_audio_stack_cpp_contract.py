@@ -14,20 +14,6 @@ def read(name: str) -> str:
     return (AUDIO_STACK / name).read_text(encoding="utf-8")
 
 
-def test_tdm_16bit_rx_extracts_only_selected_channels() -> None:
-    cpp = read("audio_effects_rate_converter.cpp")
-
-    deinterleave = cpp[cpp.index("bool deinterleave_selected_(") : cpp.index("bool extract_selected_channels_(")]
-    # Allocation sizes and same-rate paths are executed by
-    # test_mic_downmix_runtime, rather than freezing the old scratch layout.
-    assert "bit_cvt_.process" in deinterleave
-    assert "return this->extract_selected_channels_" in deinterleave
-
-    extract = cpp[cpp.index("bool extract_selected_channels_(") : cpp.index("bool ensure_bit_conversion_(")]
-    assert "ensure_deintlv_buffers_(this->channels_, in_count)" in extract
-    assert "out[i] = in[i * stride + offset];" in extract
-
-
 def test_realtime_audio_loop_has_no_tick_delay_or_effect_allocator() -> None:
     cpp = read("audio_pipeline.cpp")
     gain = cpp[

@@ -367,28 +367,50 @@ def test_rate_converter_capacity_is_separate_from_delivered_frame(tmp_path):
 int main() {
   constexpr size_t n=256, input=3*n;
   rate_extra=128;
-  std::vector<int16_t> tdm(input*4), mono(input), first(n+2,1234), second(n+2,1234), ref(n+2,1234);
+  std::vector<int16_t> mono(input), first(n+2,1234), second(n+2,1234), ref(n+2,1234);
   std::vector<int32_t> wide(input);
   for(size_t i=0;i<input;++i) {
-    mono[i]=tdm[i*4]=i; tdm[i*4+2]=1000+i; tdm[i*4+1]=2000+i;
+    mono[i]=i;
     wide[i]=int32_t(mono[i])*65536;
   }
   int16_t *a=first.data()+1, *b=second.data()+1, *r=ref.data()+1;
   const uint8_t offsets[]={0,2,1};
-  {
+  // Three packed slots can feed the SDK directly. The four-slot layout must
+  // select only the active channels and exclude the unused slot before SRC.
+  for(size_t stride : {3,4}) {
+    std::vector<int16_t> tdm(input*stride,-1234);
+    for(size_t i=0;i<input;++i) {
+      tdm[i*stride]=i; tdm[i*stride+2]=1000+i; tdm[i*stride+1]=2000+i;
+    }
     MultiChannelAudioEffectsRateConverterImpl c;
     c.init(3,3,48000,16000,3,1,false);
-    assert(c.prepare(input,n,3,4,false,a,r,2,b));
+    assert(c.prepare(input,n,3,stride,false));
+    assert(live_bytes()==(stride==3 ? 2304 : 6912));
     const auto allocs=allocation_calls,queries=rate_queries;
+    const auto rates=interleaved_rate_calls,splits=deinterleaves;
+    const uint8_t invalid[]={0,2,static_cast<uint8_t>(stride)};
+    assert(!c.process_planar(tdm.data(),n,stride,invalid,a,b,r,2));
+    assert(interleaved_rate_calls==rates && deinterleaves==splits);
+    auto convert=[&]{return c.process_planar(tdm.data(),n,stride,offsets,a,b,r,2);};
     for(int pass=0;pass<4;++pass) {
-      assert(c.process_planar(tdm.data(),n,4,offsets,a,b,r,2));
+      assert(convert());
+      assert((last_rate_input==tdm.data())==(stride==3));
       for(size_t i=0;i<n;++i)assert(a[i]==3*i && b[i]==1000+3*i && r[i]==2000+3*i);
     }
-    assert(allocation_calls==allocs && rate_queries==queries && queries>0);
+    assert(interleaved_rate_calls==rates+4 && deinterleaves==splits+4);
+    a[0]=b[0]=r[0]=42;
     rate_short_frame=true;
-    a[0]=42;
-    assert(!c.process_planar(tdm.data(),n,4,offsets,a,b,r,2) && a[0]==42);
+    assert(!convert());
     rate_short_frame=false;
+    rate_process_failure=true;
+    assert(!convert());
+    rate_process_failure=false;
+    assert(deinterleaves==splits+4 && a[0]==42 && b[0]==42 && r[0]==42);
+    deinterleave_failure=true;
+    assert(!convert());
+    deinterleave_failure=false;
+    assert(convert());
+    assert(allocation_calls==allocs && rate_queries==queries && queries>0);
   }
   for(bool is_wide : {false,true}) {
     AudioEffectsRateConverterImpl c;
@@ -469,23 +491,23 @@ int main() {
       assert(pipeline.mic_rate_converter_.prepare(input,true));
       assert(pipeline.play_ref_rate_converter_.prepare(input,false));
       assert(pipeline.rx_rate_converter_.prepare(input,n,3,4,true,first,ref,2,second));
-      // Mono scratch + two mono outputs + TDM scratch + three input and output planes.
-      assert(allocation_calls==before+10);
+      // Mono scratch + two mono outputs + TDM scratch + packed input and output.
+      assert(allocation_calls==before+6);
     }
   }
   assert(allocations.empty());
   for(bool psram : {false,true}) {
     expected_caps=(psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL) | MALLOC_CAP_8BIT;
-    for(bool wide_input : {false,true}) {
+    for(size_t stride : {3,4})for(bool wide_input : {false,true}) {
       MultiChannelAudioEffectsRateConverter c;
       if(psram)c.init(3,3,48000,16000,3,1,true);
       else c.init(3,3,48000,16000);
-      assert(c.prepare(input,n,3,4,wide_input,first,ref,2,second));
-      assert(live_bytes()==6912+(wide_input ? sizeof(tdm) : 0));
+      assert(c.prepare(input,n,3,stride,wide_input,first,ref,2,second));
+      assert(live_bytes()==(stride==3 ? 2304 : 6912)+(wide_input ? input*stride*sizeof(int16_t) : 0));
       const auto prepared=allocation_calls;
       for(int frame=0;frame<8;++frame)
-        assert(wide_input ? c.process_planar_32(wide,n,4,offsets,first,second,ref,2)
-                          : c.process_planar(tdm,n,4,offsets,first,second,ref,2));
+        assert(wide_input ? c.process_planar_32(wide,n,stride,offsets,first,second,ref,2)
+                          : c.process_planar(tdm,n,stride,offsets,first,second,ref,2));
       assert(allocation_calls==prepared);
     }
     assert(allocations.empty());

@@ -144,11 +144,8 @@ class MultiChannelAudioEffectsRateConverter {
   void init(uint32_t ratio, uint8_t num_channels, uint32_t src_rate = 0, uint32_t dest_rate = 0, uint8_t complexity = 3,
             uint8_t perf_type = 1, bool buffers_in_psram = false);
   void reset();
-  // Preallocate scratch and per-channel output buffers before the first
-  // realtime TDM/stereo conversion frame. Optional mono/ref destinations are
-  // borrowed only during each process call and must cover out_count samples.
-  // A downmix caller also requesting raw dual-mic output must leave mic_mono
-  // null here so the independent first-channel scratch is retained.
+  // Prepare interleaved scratch before the first frame. The optional destinations
+  // remain for source compatibility. Only process calls borrow output buffers.
   bool prepare(size_t in_count, size_t out_count, uint8_t num_channels, uint8_t source_channels, bool source_32bit,
                int16_t *mic_mono = nullptr, int16_t *ref_out = nullptr, uint8_t num_mic_ch = 1,
                int16_t *mic_secondary = nullptr);
