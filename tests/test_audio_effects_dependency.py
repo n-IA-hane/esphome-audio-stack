@@ -40,11 +40,11 @@ def selected_dependency(variant, chip_config):
 
 
 @pytest.mark.parametrize("variant,chip_config,expected", [
-    ("ESP32S3", {}, "1.4.4"),
-    ("ESP32S3", {"engineering_sample": True}, "1.4.4"),
-    ("ESP32", {}, "1.4.4"),
-    (VARIANT_ESP32P4, {}, "1.4.4"),
-    (VARIANT_ESP32P4, {"engineering_sample": False}, "1.4.4"),
+    ("ESP32S3", {}, "1.4.6"),
+    ("ESP32S3", {"engineering_sample": True}, "1.4.6"),
+    ("ESP32", {}, "1.4.6"),
+    (VARIANT_ESP32P4, {}, "1.4.6"),
+    (VARIANT_ESP32P4, {"engineering_sample": False}, "1.4.6"),
     (VARIANT_ESP32P4, {"engineering_sample": True}, "1.3.0~1"),
 ])
 def test_effects_pin_uses_current_binaries_except_legacy_p4(variant, chip_config, expected):
