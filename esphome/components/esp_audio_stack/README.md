@@ -419,7 +419,7 @@ Split-bus constraints:
 | `task_stack_size` | int | 8192 | Audio task stack size in bytes (4096-32768). Increase if you see stack overflow warnings. |
 | `dma_desc_num` | int | auto | Omitted: two TX descriptors; RX starts at six and retains its capture headroom policy. An explicit value (2-16) sets TX and the RX starting count. Tune only from measured latency/underrun evidence. |
 | `dma_frame_num` | int | auto | Frames per DMA descriptor (64-4092). Omitted means a rate/layout-derived value near 10 ms, clamped to IDF limits. A valid explicit divisor of the processing quantum is preserved; incompatible values are aligned with a log message. |
-| `buffers_in_psram` | bool | false | Move component-owned frame buffers (RX scratch, speaker frame scratch, processor interleave, mic/ref/output buffers) to PSRAM where possible. DMA descriptors and I2S driver buffers remain internal. Saves internal heap on full builds at the cost of PSRAM traffic. |
+| `buffers_in_psram` | bool | false | Move component-owned frame buffers (RX scratch, rate converter input and output scratch, speaker frame scratch, processor interleave, mic/ref/output buffers) to PSRAM where possible. DMA descriptors and I2S driver buffers remain internal. Saves internal heap on full builds at the cost of PSRAM traffic. |
 | `speaker_buffer_in_psram` | bool | `true` | Prefer PSRAM for the persistent speaker PCM ring, with internal-RAM fallback. Set `false` for internal RAM. Independent of `buffers_in_psram`; it does not move DMA descriptors or driver/staging storage. |
 | `audio_task_stack_in_psram` | bool | false | Place the audio task's configured stack in PSRAM through ESPHome's PSRAM task-stack helper. This recovers approximately `task_stack_size` bytes of internal allocation at the cost of slower accesses. Enable only after measuring internal pressure and per-frame worst case. Requires `psram`; keep `false` when the target already has headroom. |
 | `aec_reference` | string | `ring_buffer` | Mono-mode AEC reference source for no-codec setups. `ring_buffer` is the Espressif/ADF TYPE2-style software reference: speaker TX is staged in a bounded ring before being fed to the processor. `previous_frame` is a lighter custom mode that reuses the prior TX frame, with no ring buffer and no delay tuning. Ignored when `use_stereo_aec_reference` or `use_tdm_reference` is true. |
@@ -560,7 +560,7 @@ a codec-dev supported option, not as a hidden generic stack behavior.
 
 ### Rate Conversion Backend
 
-Mic/ref rate conversion, 32-bit to 16-bit conversion, channel deinterleave and TX interleave/bit expansion are handled by Espressif `esp_audio_effects` primitives. This branch intentionally does not keep a selectable in-tree conversion backend.
+Audio Stack selects the configured microphone and reference slots directly from each RX frame. Espressif `esp_audio_effects` handles sample rate conversion, bit depth conversion and interleaving. This branch intentionally does not keep a selectable in-tree conversion backend.
 
 The dependency is pinned to `esp_audio_effects` 1.4.4. Espressif's
 [1.4.4 changelog](https://github.com/espressif/esp-adf-libs/blob/cdd882e606e6341c3cfc55f3255ad0f45d0b1ef9/esp_audio_effects/CHANGELOG.md)
@@ -588,7 +588,7 @@ included in normal firmware.
 |-----------|----------|
 | `esp_ae_rate_cvt` | Bus-rate mic/reference frames to processor rate. Multi-channel RX uses one handle so mic/ref latency stays coupled. |
 | `esp_ae_bit_cvt` | 32-bit I2S samples to 16-bit processor PCM on RX, and 16-bit speaker PCM to 32-bit bus slots on TX. |
-| `esp_ae_deintlv_process` | Stereo/TDM RX slot split before selecting mic/reference channels. |
+| `esp_ae_rate_cvt_deintlv_process` | Resample the selected microphone and reference channels together from separate input buffers. |
 | `esp_ae_intlv_process` | Interleaved-only dual-mic processor input, TDM TX slot layout and mono-speaker duplication onto a stereo STD TX bus. Planar-capable AFE input keeps separate channels. True `speaker_channels: 2` STD output is already interleaved by ESPHome and is written directly. |
 | `esp_ae_ch_cvt` | Stereo speaker downmix to mono when a software AEC reference is needed. |
 
@@ -620,7 +620,16 @@ DMA timing rather than to an intermediate buffer.
 #### Notes
 
 - `esp_ae_rate_cvt` is a target-specific prebuilt Espressif software library, not a documented hardware resampling peripheral.
-- The multichannel TDM/stereo path deinterleaves the selected slots and calls one `esp_ae_rate_cvt_deintlv_process()` handle for the selected mic/ref channels, keeping their conversion latency coupled.
+- The TDM RX stride is the number of enabled slots. For example, a four-slot
+  bus with RX mask `0x7` delivers three samples per frame. The driver already
+  excludes slot 3. Audio Stack maps the two microphones and the reference
+  from that packed frame into processor order. A slot enabled only for level
+  monitoring contributes to the RX stride but stays out of the resampler.
+- With rate conversion enabled, `buffers_in_psram` controls the placement of
+  component-owned conversion buffers. The converter queries Espressif for the
+  required output capacity and reuses the buffers across frames. I2S DMA
+  buffers stay in internal RAM. The separate `rate_cvt_perf_type` setting
+  controls the library's CPU and memory trade-off.
 
 ### AEC with Voice Assistant + MWW
 
