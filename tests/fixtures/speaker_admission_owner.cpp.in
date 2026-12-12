@@ -19,14 +19,11 @@ void vTaskDelay(unsigned ticks) { waited += ticks; }
 #define ESP_LOGW(...) ((void) 0)
 #define ESP_LOGE(...) ((void) 0)
 #define LOG_STR(x) (x)
-namespace speaker { enum { STATE_STOPPED, STATE_STARTING, STATE_RUNNING, STATE_STOPPING }; }
+#include "esphome/components/speaker/speaker.h"
+namespace speaker = esphome::speaker;
 struct Callback {
   std::function<void()> hook;
   void call() { if (hook) { auto action = std::move(hook); hook = {}; action(); } }
-};
-struct OutputCallback {
-  unsigned frames = 0, calls = 0;
-  void call(uint32_t count, int64_t) { frames += count; ++calls; }
 };
 struct Buffer {
   size_t capacity = 4096;
@@ -78,7 +75,8 @@ struct ESPAudioStack {
   bool is_starting() const { return starting; }
   bool is_running() const { return audio_stack_running_; }
   bool has_i2s_error() const { return has_i2s_error_; }
-  bool has_pending_speaker_output() const { return false; }
+  bool dma_pending = false;
+  bool has_pending_speaker_output() const { return dma_pending; }
   size_t get_speaker_buffer_available() const { return storage.queued.size(); }
   unsigned get_speaker_channels() const { return 1; }
   void set_speaker_paused(bool) {}
@@ -86,15 +84,15 @@ struct ESPAudioStack {
   size_t play(const uint8_t *, size_t, TickType_t);
   size_t play_with_admission_(const uint8_t *, size_t, TickType_t, const std::atomic<SpeakerAdmission> *);
 };
-struct ESPAudioStackSpeaker {
+struct ESPAudioStackSpeaker : speaker::Speaker {
+  using speaker::Speaker::state_;
+  using speaker::Speaker::audio_output_callback_;
   std::atomic<SpeakerAdmission> admission_{SpeakerAdmission::STOPPED};
   ESPAudioStack *parent_ = nullptr;
-  int state_ = speaker::STATE_STOPPED;
   std::atomic<bool> listener_registered_{false}, implicit_recovery_used_{false};
   bool pause_state_ = false, i2s_error_latched_ = false, parent_requested_ = false;
   unsigned last_write_ms_ = 0;
   std::optional<unsigned> timeout_{1000};
-  OutputCallback audio_output_callback_;
   bool is_failed() const { return false; }
   bool status_has_error() const { return false; }
   void status_set_error(const char *) {} void status_clear_error() {}
@@ -104,6 +102,7 @@ struct ESPAudioStackSpeaker {
   void set_pause_state(bool value) { pause_state_ = value; parent_->set_speaker_paused(value); }
   void start(); void stop(); void finish(); void loop(); bool has_buffered_data() const;
   static void speaker_output_callback(void *, uint32_t, int64_t);
+  size_t play(const uint8_t *, size_t) override;
   size_t play(const uint8_t *, size_t, TickType_t);
 };
 // PRODUCTION_METHODS
@@ -187,6 +186,28 @@ void verify_slow_start(unsigned latency_ms, bool retry_first, unsigned start_ms 
 }
 
 int main() {
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+  // Upstream counts IDLE as running. It still owns a request until stop.
+  { Rig rig; rig.start(); rig.sink.state_ = speaker::STATE_IDLE;
+    rig.sink.loop(); assert(rig.sink.is_played_out() && rig.sink.is_running());
+    rig.sink.stop(); rig.sink.loop();
+    assert(rig.sink.is_stopped() && !rig.parent.speaker_requested_);
+  }
+  // The shared hardware uses the upstream drain-to-finish fallback. It must
+  // not stop as soon as the ring empties while the last DMA block is pending.
+  { Rig rig; rig.start(); speaker::Speaker &output = rig.sink;
+    uint8_t pcm[16]{};
+    assert(output.play(pcm, sizeof(pcm)) == sizeof(pcm));
+    output.drain(); rig.sink.loop();
+    assert(output.is_running() && !output.is_played_out());
+    auto block = std::move(rig.parent.storage.queued);
+    rig.parent.dma_pending = true; rig.sink.loop();
+    assert(output.is_running() && rig.sink.listener_registered_ && output.has_buffered_data());
+    rig.parent.storage.on_played(block.size() / 2);
+    rig.parent.dma_pending = false; rig.sink.loop(); rig.sink.loop();
+    assert(output.is_stopped() && !rig.parent.speaker_requested_);
+  }
+#endif
   // Ordered stop/reset/start, used as the independent positive control.
   { Rig rig; rig.preannounce(); rig.idle_timeout(); rig.sink.loop(); rig.parent.service_speaker_reset_();
     rig.start(); uint8_t main_pcm[32]{};

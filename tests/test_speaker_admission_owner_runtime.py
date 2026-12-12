@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import subprocess
 
-from speaker_gate_host import SPEAKER_GATE_FLAGS
+from speaker_gate_host import SPEAKER_GATE_FLAGS, speaker_api_flags
 
 from test_speaker_backpressure_runtime import method
 
@@ -35,6 +35,7 @@ def test_playback_admission_follows_running_session(tmp_path):
         "void ESPAudioStackSpeaker::finish()", "void ESPAudioStackSpeaker::loop()",
         "bool ESPAudioStackSpeaker::has_buffered_data() const",
         "void ESPAudioStackSpeaker::speaker_output_callback(",
+        "size_t ESPAudioStackSpeaker::play(const uint8_t *data, size_t length)",
         "size_t ESPAudioStackSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait)",
     )]
     source = tmp_path / "admission.cpp"
@@ -43,7 +44,7 @@ def test_playback_admission_follows_running_session(tmp_path):
     ))
     binary = tmp_path / "admission"
     compiled = subprocess.run(
-        ["g++", *SPEAKER_GATE_FLAGS, "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-g",
+        ["g++", *speaker_api_flags(tmp_path, facade), "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-g",
          "-fsanitize=address,undefined", "-fno-omit-frame-pointer", str(source), "-o", str(binary)],
         capture_output=True, text=True,
     )

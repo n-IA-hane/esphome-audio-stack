@@ -81,6 +81,7 @@ struct ESPAudioStackSpeaker {
   ESPAudioStack *parent_;
   std::atomic<SpeakerAdmission> admission_{SpeakerAdmission::STOPPED};
   speaker::State state_=speaker::STATE_RUNNING;
+  bool is_running()const{return state_==speaker::STATE_RUNNING;}
   std::atomic<bool> listener_registered_{true},implicit_recovery_used_{false};
   bool parent_requested_=true,i2s_error_latched_=false,finishing_=true,pause_state_=false,error=false;
   std::optional<unsigned> timeout_{500};unsigned last_write_ms_=0;

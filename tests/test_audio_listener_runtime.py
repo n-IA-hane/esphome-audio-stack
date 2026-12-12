@@ -62,6 +62,7 @@ struct ESPAudioStackMicrophone:Base {
  void start();bool release_listener_();void stop();void loop();
 };
 struct ESPAudioStackSpeaker:Base {
+ bool is_running()const{return state_==speaker::STATE_RUNNING;}
  std::atomic<SpeakerAdmission> admission_{SpeakerAdmission::STOPPED};
  std::atomic<bool> implicit_recovery_used_{false};
  std::atomic<bool> listener_registered_{false};bool parent_requested_=false;

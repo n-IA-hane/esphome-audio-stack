@@ -12,6 +12,9 @@
 #if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
 #define ESP_AUDIO_STACK_MULTI_DAC_API
 #endif
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+#define ESP_AUDIO_STACK_SPEAKER_IDLE_API
+#endif
 
 namespace esphome::esp_audio_stack {
 
@@ -209,7 +212,7 @@ void ESPAudioStackSpeaker::loop() {
     this->disable_loop();
     return;
   }
-  if (this->state_ == speaker::STATE_RUNNING && this->parent_->is_starting()) {
+  if (this->is_running() && this->parent_->is_starting()) {
     this->parent_requested_ = false;
     this->admission_.store(SpeakerAdmission::STARTING, std::memory_order_release);
     this->state_ = speaker::STATE_STARTING;
@@ -223,7 +226,7 @@ void ESPAudioStackSpeaker::loop() {
     this->state_ = speaker::STATE_STARTING;
   }
 
-  if (!requested && (this->state_ == speaker::STATE_RUNNING)) {
+  if (!requested && this->is_running()) {
     this->state_ = speaker::STATE_STOPPING;
   }
 
@@ -288,6 +291,11 @@ void ESPAudioStackSpeaker::loop() {
         this->parent_->notify_speaker_writers_();
       break;
 
+#ifdef ESP_AUDIO_STACK_SPEAKER_IDLE_API
+    // IDLE is a running state. On the shared bus we keep Speaker::drain()'s
+    // finish() fallback so playback releases its request after the last DMA completion.
+    case speaker::STATE_IDLE:
+#endif
     case speaker::STATE_RUNNING:
       // Non-blocking finish: drain buffer then stop
       if (auto starting = SpeakerAdmission::STARTING;

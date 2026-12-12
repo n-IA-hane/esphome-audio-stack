@@ -4,7 +4,7 @@ import re
 import subprocess
 import sys
 
-from speaker_gate_host import SPEAKER_GATE_FLAGS
+from speaker_gate_host import speaker_api_flags
 
 import esphome
 import pytest
@@ -53,6 +53,7 @@ def test_optional_amplifier_gate_real_methods_and_upstream_retention(tmp_path):
         "void ESPAudioStackSpeaker::finish()", "void ESPAudioStackSpeaker::loop()",
         "bool ESPAudioStackSpeaker::has_buffered_data() const",
         "void ESPAudioStackSpeaker::speaker_output_callback(",
+        "size_t ESPAudioStackSpeaker::play(const uint8_t *data, size_t length)",
         "size_t ESPAudioStackSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait)",
     )]
     fixture = (ROOT / "tests/fixtures/speaker_admission_owner.cpp.in").read_text()
@@ -60,7 +61,7 @@ def test_optional_amplifier_gate_real_methods_and_upstream_retention(tmp_path):
     automation = (UPSTREAM / "core/automation.h").read_text()
     templatable = method(automation, "template<typename T, typename... X> class TemplatableFn") + ";\n"
     templatable += "template<class T> using TemplatableStorage = TemplatableFn<T>;\n"
-    fixture = fixture.replace("namespace speaker {", "template<class T> using optional = std::optional<T>;\n" + templatable + "namespace speaker {")
+    fixture = fixture.replace("namespace speaker =", "template<class T> using optional = std::optional<T>;\n" + templatable + "namespace speaker =")
     fields = re.search(r"#ifdef USE_ESP_AUDIO_STACK_AMP_SETTLE\n(  TemplatableStorage.*?\n)#endif", header, re.S).group(1)
     setter = method(header, "template<typename V> void set_amplifier_settle_time(")
     fixture = fixture.replace("  unsigned last_write_ms_ = 0;", fields + "\n  " + setter + "\n  unsigned last_write_ms_ = 0;")
@@ -199,7 +200,7 @@ int main() {
 ''')
     binary = tmp_path / "settle"
     compiled = subprocess.run(
-        ["g++", *SPEAKER_GATE_FLAGS, "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+        ["g++", *speaker_api_flags(tmp_path, facade), "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
          "-DUSE_SPEAKER", "-DUSE_ESP_AUDIO_STACK_AMP_SETTLE", "-fsanitize=address,undefined",
          "-fno-omit-frame-pointer", str(source), "-o", str(binary)],
         capture_output=True, text=True,
