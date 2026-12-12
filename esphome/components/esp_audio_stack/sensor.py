@@ -53,8 +53,9 @@ def _validate_slot_bus(config):
         stacks = [stacks]
     parent = next(p for p in stacks if p["id"] == config[CONF_ESP_AUDIO_STACK_ID])
     tdm = parent.get("use_tdm_reference", False) or "tdm_mic_slots" in parent
-    if config.get(CONF_STD_SLOT_LEVELS) and (tdm or parent.get("rx_slot_mode") != "stereo"):
-        raise cv.Invalid("std_slot_levels requires standard I2S rx_slot_mode: stereo")
+    stereo = parent.get("rx_slot_mode") == "stereo" or parent.get("use_stereo_aec_reference", False)
+    if config.get(CONF_STD_SLOT_LEVELS) and (tdm or not stereo):
+        raise cv.Invalid("std_slot_levels requires standard I2S with rx_slot_mode: stereo or use_stereo_aec_reference: true")
     if config.get(CONF_TDM_SLOT_LEVELS):
         if not tdm:
             raise cv.Invalid("tdm_slot_levels requires a TDM bus")

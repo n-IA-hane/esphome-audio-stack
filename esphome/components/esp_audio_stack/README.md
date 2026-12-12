@@ -1236,11 +1236,13 @@ when that comparison supports it.
   feedback depends on the codec tap or analog wiring and its gain. Check which
   volume stages the feedback includes, along with its level and clipping.
 
-### Independent standard-I2S microphone levels
+### Independent standard-I2S input levels
 
-With `rx_slot_mode: stereo`, optional `std_slot_levels` sensors measure the
-physical left/right inputs before AFE combines them into mono. They work without
-`rx_mic_slots` or a dual-mic processor and can drive sound-direction automations.
+Optional `std_slot_levels` sensors measure the physical left and right slots
+before AFE processing. Use `rx_slot_mode: stereo` for two microphone inputs.
+With `use_stereo_aec_reference: true`, the slot identified by
+`reference_channel` carries playback feedback and the other carries the
+microphone. Both can be measured without changing the configured slot mode.
 They observe an already active capture; they do not start a second I2S reader.
 
 ```yaml

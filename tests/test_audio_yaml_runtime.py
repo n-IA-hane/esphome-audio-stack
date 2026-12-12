@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize("variant,valid,message", [
     ("valid", True, ""),
+    ("stereo_reference", True, ""),
+    ("mono_levels", False, "std_slot_levels requires"),
     ("missing_slots", False, "requires tdm_mic_slots"),
     ("disabled_agc_support", False, "conflicts with dual-mic AGC"),
 ])
@@ -20,7 +22,12 @@ def test_real_final_validation_context(tmp_path, variant, valid, message):
         text = text.replace("  rx_mic_slots: [left, right]\n", "")
     if variant == "disabled_agc_support":
         text = text.replace("  agc_enabled: false", "  agc_enabled: true\n  post_afe_agc_support: false")
-    if variant == "valid":
+    if variant in ("stereo_reference", "mono_levels"):
+        text = text.replace("  mic_num: 2", "  mic_num: 1").replace("  se_enabled: true", "  se_enabled: false")
+        text = text.replace("  rx_slot_mode: stereo\n  rx_mic_slots: [left, right]\n", "")
+        if variant == "stereo_reference":
+            text = text.replace("  aec_reference: ring_buffer", "  use_stereo_aec_reference: true\n  reference_channel: right")
+    if variant in ("valid", "stereo_reference", "mono_levels"):
         text += """
 sensor:
   - platform: esp_audio_stack

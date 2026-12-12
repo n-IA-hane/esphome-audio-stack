@@ -1049,7 +1049,7 @@ void ESPAudioStack::process_rx_path_(AudioTaskCtx &ctx) {
 #endif
 
 #ifdef USE_ESP_AUDIO_STACK_SLOT_LEVELS
-  if ((ctx.use_tdm_bus || ctx.rx_slot_mode_stereo) && ctx.any_tdm_slot_level_sensor_enabled) {
+  if (ctx.any_tdm_slot_level_sensor_enabled) {
     this->update_tdm_slot_levels_(ctx);
   }
 #endif
@@ -1335,6 +1335,9 @@ void ESPAudioStack::apply_input_conditioning_(AudioTaskCtx &ctx) {
 
 #ifdef USE_ESP_AUDIO_STACK_SLOT_LEVELS
 void ESPAudioStack::update_tdm_slot_levels_(const AudioTaskCtx &ctx) {
+  // A standard microphone plus codec playback reference also has two RX slots.
+  if (!ctx.use_tdm_bus && ctx.rx_layout.stride != 2)
+    return;
   uint8_t enabled_slots[8];
   size_t enabled_count = 0;
   const uint8_t slot_limit = ctx.use_tdm_bus ? std::min<uint8_t>(ctx.tdm_total_slots, 8) : 2;
