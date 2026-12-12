@@ -512,7 +512,8 @@ class ESPAudioStack final : public Component {
   size_t get_mic_callback_buffer_size() const;
   size_t get_speaker_buffer_available() const;
   bool has_pending_speaker_output() const {
-    return this->tx_completion_pending_real_records_.load(std::memory_order_acquire) > 0;
+    return this->tx_owner_pending_.load(std::memory_order_acquire) != 0 ||
+           this->tx_completion_pending_real_records_.load(std::memory_order_acquire) != 0;
   }
   size_t get_speaker_buffer_size() const;
 
@@ -1046,6 +1047,9 @@ class ESPAudioStack final : public Component {
   size_t tx_staging_bytes_{0};
   size_t tx_staging_capacity_{0};
   std::atomic<uint32_t> tx_playback_generation_{0};
+  // Audio task owns the ring-to-DMA handoff and current-generation callback
+  // credits. Physical records alone miss both the handoff and queued EOFs.
+  std::atomic<uint32_t> tx_owner_pending_{0};
   size_t tx_completion_queue_size_{0};
   size_t tx_completion_dma_buffer_bytes_{0};
   uint32_t tx_completion_dma_frames_{0};

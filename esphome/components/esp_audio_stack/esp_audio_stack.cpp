@@ -984,6 +984,7 @@ void ESPAudioStack::reset_tx_playback_() {
     xQueueSend(this->tx_free_queue_, &block, 0);
   }
   this->tx_playback_generation_.fetch_add(1, std::memory_order_acq_rel);
+  this->tx_owner_pending_.store(0, std::memory_order_release);
   // Already filled DMA buffers remain physically pending until their EOF, even
   // when their old-generation credit must no longer reach a new player.
   if (this->tx_completion_event_queue_ != nullptr) xQueueReset(this->tx_completion_event_queue_);
@@ -1026,6 +1027,9 @@ void ESPAudioStack::drain_tx_completion_events_() {
     const int64_t timestamp = event.timestamp - static_cast<int64_t>(record.trailing_silence_frames) * 1000000LL /
                                                    static_cast<int64_t>(this->sample_rate_);
     this->dispatch_speaker_output_callbacks_(record.real_frames, timestamp);
+    // A callback can retire this generation before returning.
+    if (record.generation == this->tx_playback_generation_.load(std::memory_order_acquire))
+      this->tx_owner_pending_.fetch_sub(1, std::memory_order_release);
   }
 }
 
@@ -1058,7 +1062,11 @@ bool ESPAudioStack::queue_tx_dma_block_(const void *data, size_t bytes, const Tx
   current.generation = this->tx_playback_generation_.load(std::memory_order_acquire);
   this->tx_staging_records_[block] = current;
   if (current.real_frames != 0) this->tx_completion_pending_real_records_.fetch_add(1, std::memory_order_acq_rel);
-  if (xQueueSend(this->tx_ready_queue_, &block, 0) == pdTRUE) return true;
+  if (xQueueSend(this->tx_ready_queue_, &block, 0) == pdTRUE) {
+    // Only the audio task can dispatch the corresponding EOF.
+    if (current.real_frames != 0) this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
+    return true;
+  }
   if (current.real_frames != 0) this->tx_completion_pending_real_records_.fetch_sub(1, std::memory_order_acq_rel);
   xQueueSend(this->tx_free_queue_, &block, 0);
   return false;

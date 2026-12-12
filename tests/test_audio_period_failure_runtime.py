@@ -62,9 +62,10 @@ struct AudioTaskCtx {
  int std_second_mic_slot=-1,ratio=2;
  AudioRxLayout rx_layout;
  bool need_rx_processing=true,need_rx_drain=false,clock_only_tx=true,need_tx_audio=false;
- bool processor_planar_input=false;
+ bool processor_planar_input=false, use_tdm_ref=false, use_stereo_aec_ref=false;
 };
 struct ESPAudioStack {
+ std::atomic<uint32_t> tx_owner_pending_{0}, tx_playback_generation_{0};
  void set_i2s_error_(bool error){has_i2s_error_=error;}
  std::atomic<bool> has_i2s_error_{false},audio_stack_running_{true};
  Converter rx_rate_converter_,mic_rate_converter_;

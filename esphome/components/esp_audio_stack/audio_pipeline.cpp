@@ -801,14 +801,24 @@ void ESPAudioStack::audio_session_() {
     const auto *ambient_mic = ctx.need_rx_processing && ctx.mic_running && ctx.output_buffer ? ctx.mic_buffer : nullptr;
     this->adaptive_volume_.observe(ctx.now_ms, ambient_mic, ctx.input_frame_size, ctx.speaker_running);
 #endif
-    if (ctx.need_rx_processing) {
+    // Hardware references are already captured with RX. Refill TX before
+    // running the processor and mic listeners so their jitter cannot starve
+    // the next DMA descriptor. Software AEC needs the previous TX reference.
+    const bool refill_first = ctx.need_tx_audio && (ctx.use_tdm_ref || ctx.use_stereo_aec_ref);
+    if (ctx.need_rx_processing && !refill_first)
       this->process_aec_and_callbacks_(ctx);
-    }
     if (ctx.clock_only_tx) {
       this->process_tx_clock_only_(ctx);
     } else if (ctx.need_tx_audio) {
+      // Cover the last ring read until all of its real DMA blocks are owned.
+      const uint32_t generation = this->tx_playback_generation_.load(std::memory_order_acquire);
+      this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
       this->process_tx_path_(ctx);
+      if (generation == this->tx_playback_generation_.load(std::memory_order_acquire))
+        this->tx_owner_pending_.fetch_sub(1, std::memory_order_release);
     }
+    if (ctx.need_rx_processing && refill_first && this->audio_stack_running_.load(std::memory_order_relaxed))
+      this->process_aec_and_callbacks_(ctx);
 
 #ifdef USE_AUDIO_PROCESSOR
     // Frame_spec change, for example an AFE mode or graph rebuild: exit this
