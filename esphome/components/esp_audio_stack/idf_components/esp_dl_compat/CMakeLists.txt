@@ -1,4 +1,4 @@
-idf_component_register(REQUIRES espressif__esp-dl)
+idf_component_register(REQUIRES espressif__esp-dl espressif__dl_fft)
 
 if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
   # ESP-DL 3.3.13 omits the integer header used by dl_define.hpp. GCC 15 no
@@ -9,3 +9,8 @@ if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
                          "$<$<COMPILE_LANGUAGE:CXX>:-include>"
                          "$<$<COMPILE_LANGUAGE:CXX>:stdint.h>")
 endif()
+
+# Apply only to the audited registry release. Keep upstream's target, flags,
+# shared table ownership, architecture-specific kernels and managed files.
+include("${CMAKE_CURRENT_LIST_DIR}/dl_fft_080.cmake")
+audio_stack_fix_dl_fft_080()

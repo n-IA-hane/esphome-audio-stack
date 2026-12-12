@@ -64,6 +64,12 @@ jobs:
               'gmf': {'repository': values['repo'], 'revision': values['ref'], 'manager_sha256': digest}
           }, indent=2) + '\n')
           PY
+      - name: Fetch the unmodified dl_fft 0.8.0 registry archive for native tests
+        run: |
+          curl -fsSL --retry 3 https://components-file.espressif.com/components/espressif/dl_fft/0.8.0/espressif__dl_fft-v0.8.0.zip -o .test-deps/dl_fft.zip
+          echo "cedcd03d08a9d2884e5b01c7eb746ee9649d3d1b017f64b299de43b3914ffb0b  .test-deps/dl_fft.zip" | sha256sum -c -
+          python -m zipfile -e .test-deps/dl_fft.zip .test-deps/dl_fft
+          echo "DL_FFT_SOURCE=$PWD/.test-deps/dl_fft" >> "$GITHUB_ENV"
       - name: Lint component and tests
         run: python -m ruff check esphome tests tools
       - name: Run contract tests
