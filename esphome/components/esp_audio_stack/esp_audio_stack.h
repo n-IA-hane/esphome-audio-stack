@@ -545,7 +545,6 @@ class ESPAudioStack final : public Component {
   void set_rate_cvt_perf_type(uint8_t perf_type) { this->rate_cvt_perf_type_ = perf_type; }
 
  protected:
-  bool init_audio_stack_();
 #ifdef USE_ESP_AUDIO_STACK_TDM_BUS
   AudioSlotLayout make_tdm_rx_layout_() const;
 #endif

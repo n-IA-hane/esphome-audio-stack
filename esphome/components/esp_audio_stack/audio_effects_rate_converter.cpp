@@ -260,7 +260,6 @@ class AudioEffectsRateConverterImpl {
     }
     this->ratio_ = ratio;
     this->src_rate_ = src_rate;
-    this->dest_rate_ = dest_rate;
     this->rate_cvt_.init(ratio, src_rate, dest_rate, 1, complexity, perf_type);
     this->bit_cvt_.init(src_rate, 1, 32, 16);
   }
@@ -334,7 +333,6 @@ class AudioEffectsRateConverterImpl {
 
   uint32_t ratio_{1};
   uint32_t src_rate_{0};
-  uint32_t dest_rate_{0};
   bool buffers_in_psram_{false};
   RateCvtHandle rate_cvt_;
   BitCvtHandle bit_cvt_;
@@ -362,7 +360,6 @@ class MultiChannelAudioEffectsRateConverterImpl {
     }
     this->ratio_ = ratio;
     this->src_rate_ = src_rate;
-    this->dest_rate_ = dest_rate;
     this->channels_ = std::min<uint8_t>(num_channels, MAX_RATE_CVT_CHANNELS);
     this->rate_cvt_.init(ratio, src_rate, dest_rate, this->channels_, complexity, perf_type);
   }
@@ -517,7 +514,6 @@ class MultiChannelAudioEffectsRateConverterImpl {
 
   uint32_t ratio_{1};
   uint32_t src_rate_{0};
-  uint32_t dest_rate_{0};
   uint8_t channels_{0};
   bool buffers_in_psram_{false};
   RateCvtHandle rate_cvt_;

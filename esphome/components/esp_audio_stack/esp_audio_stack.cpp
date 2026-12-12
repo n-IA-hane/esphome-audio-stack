@@ -732,8 +732,6 @@ bool ESPAudioStack::enable_i2s_channels_() {
   return true;
 }
 
-bool ESPAudioStack::init_audio_stack_() { return this->enable_i2s_channels_(); }
-
 void ESPAudioStack::close_audio_io_() {
 #ifndef USE_ESP_AUDIO_STACK_HARDWARE_CODEC
   // Revoke metadata before disabling channels, so a late callback cannot publish an old clock.
