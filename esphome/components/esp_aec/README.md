@@ -189,12 +189,12 @@ quoted for another board.
 ## Dependencies
 
 - ESP32 only, restricted to S3 and P4 variants (enforced in `_validate_esp32_variant`).
-- Uses `espressif/esp-sr` 2.6.0 through ESPHome's IDF component manager and
+- Uses `espressif/esp-sr` 2.6.2 through ESPHome's IDF component manager and
   wraps its low-level `afe_aec` helper. No independent ESP-DSP requirement is
   added for the supported S3/P4 targets. The lockfile/build manifest records the
   exact transitive dependency set for each firmware.
-- Selects `espressif/esp-dl` 3.3.15 alongside ESP-SR 2.6.0 for its CMake
-  registration interface. Keep the component-selected versions together.
+- Selects `espressif/esp-dl` 3.3.13 as required by ESP-SR 2.6.2. On ESP-IDF 6,
+  the build supplies the missing integer header only to ESP-DL C++ sources.
 - Implements [`AudioProcessor`](../esp_audio_stack/README.md), so it can be referenced by any component that accepts that interface.
 
 ## Logging

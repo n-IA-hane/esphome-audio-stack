@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Support ESPHome 2026.12.0b3 speaker idle handling. Draining playback still
+  releases the speaker request after the last DMA completion.
+- Update the AFE manager to GMF AI Audio 1.2.0 and both audio processors to
+  ESP-SR 2.6.2. This ESP-SR release requires ESP-DL 3.3.13, replacing 3.3.15.
+  Both processors now apply the ESP-IDF 6 header fix to ESP-DL.
+- Update Audio Effects to 1.4.6. ESP32-P4 boards before rev 3 continue using
+  1.3.0~1. Keep the correct board revision when rebuilding.
+
 - Add optional offline `--analyze --echo-delay` measurements of paired AEC
   inputs and a [repeatable tuning sequence](docs/AUDIO_TUNING.md#compare-playback-starts-and-tune-one-board).
 

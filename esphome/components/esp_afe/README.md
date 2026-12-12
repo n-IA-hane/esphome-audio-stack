@@ -753,9 +753,8 @@ initialized weights even when `CONFIG_SR_NSN_WEBRTC` selects WebRTC.
 The AFE component includes a small IDF link adapter for that configuration:
 neural-model lookup returns no handle, and the unused neural archives are not
 pulled into the application. The active WebRTC processing path is unchanged.
-Selecting NSNet2 or NSNet3 in SDK configuration leaves Espressif's original
-model dispatcher in place. The adapter selects the dispatcher at link time; the downloaded library sources
-and active WebRTC processing remain unchanged.
+Selecting a neural model in SDK configuration leaves Espressif's original
+model dispatcher in place.
 
 ## License
 
@@ -765,12 +764,10 @@ see the repository `THIRD_PARTY_NOTICES.md`.
 
 ## Dependency identity for development builds
 
-AEC and AFE select ESP-SR 2.6.0 explicitly. Direct manager callbacks are official
-GMF APIs and do not require the fork's external-output callback extension.
-The 2026.12.0 default is official `espressif/esp-gmf` commit
-`5adde3e2a214d643635ae036e30c2fa5e89f41b3` (GMF AI Audio 1.1.2), whose manifest
-accepts ESP-SR 2.6.*. The DSP dependency stays pinned to ESP-SR 2.6.0, with
-ESP-DL 3.3.15 selected for the CMake registration interface used by that release.
+AEC and AFE share the [ESP-SR dependency selection](../esp_audio_stack/esp_sr.py).
+ESP-SR 2.6.2 requires ESP-DL 3.3.13 for kernel registration. The AFE uses
+official `espressif/esp-gmf` commit `622c7e1e0e0ed1a9742b51d5f00a118baf554700`
+(GMF AI Audio 1.2.0), which accepts ESP-SR 2.6.* and uses GMF Core 1.2.x.
 The manager settings keep feed/fetch stacks internal on P4 and in PSRAM on S3.
 Existing channel mapping, mode choices and external MWW processing are unchanged.
 

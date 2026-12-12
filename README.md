@@ -1170,29 +1170,23 @@ and is exercised on real ES8311, ES7210/ES8311, ESP32-S3 and ESP32-P4 hardware.
 `SOURCE.md` records the initial extraction provenance; later repository commits
 are tracked by this repository's own history.
 
-Dependencies selected by the current component sources:
+The development branch selects the following dependencies.
 
-- `esp_codec_dev` `2.0.0-beta5` when a hardware codec is configured;
-- `esp_audio_effects` `1.4.4` for conversion, with `1.3.0~1` for the supported
-  pre-v3 ESP32-P4 engineering-sample path;
-- `esp-sr` `2.6.0` and `esp-dl` `3.3.15` for AEC/AFE, including the CMake
-  registration interface used by ESP-SR; the wrappers no longer add a separate direct
-  `esp-dsp` constraint, though dependencies can still bring DSP transitively;
-- AFE's `gmf_ai_audio` from official `espressif/esp-gmf`, pinned in
-  [the component configuration](esphome/components/esp_afe/__init__.py) to
-  `5adde3e2a214d643635ae036e30c2fa5e89f41b3` by default.
+- Hardware codecs use `esp_codec_dev` `2.0.0-beta5`.
+- Conversion uses `esp_audio_effects` `1.4.6`. ESP32-P4 engineering samples
+  before rev 3 keep `1.3.0~1` because newer binaries require rev 3 instructions.
+- Standalone AEC and the full AFE share [ESP-SR 2.6.2 and ESP-DL 3.3.13](esphome/components/esp_audio_stack/esp_sr.py).
+  [ESP-SR requires exactly that ESP-DL version](https://components.espressif.com/components/espressif/esp-sr/versions/2.6.2/dependencies).
+  ESP-IDF 6 builds supply the missing integer header to ESP-DL C++ sources only.
+- The AFE uses [official GMF AI Audio 1.2.0](https://github.com/espressif/esp-gmf/releases/tag/v1.2)
+  at [commit `622c7e1`](https://github.com/espressif/esp-gmf/tree/622c7e1e0e0ed1a9742b51d5f00a118baf554700/elements/gmf_ai_audio).
+  The adapter uses the official manager callbacks.
 
-The 2026.12.0 dependency is official GMF AI Audio 1.1.2, whose manifest
-accepts ESP-SR 2.6.*; the DSP dependency remains pinned to 2.6.0. The AFE adapter
-uses official manager callbacks directly. Earlier qualification records used
-compatibility-fork commit `b1e077aa5fd34e937752712f94b1a515d459b116`; those records
-remain tied to their original firmware and dependency set.
+Audio Stack 2026.12.0 retains ESP-SR 2.6.0, ESP-DL 3.3.15 and GMF AI Audio 1.1.2.
 `gmf_source` remains available for explicitly identified local experiments. See
 [development dependency identity](esphome/components/esp_afe/README.md#dependency-identity-for-development-builds).
-Published stable releases retain their own recorded dependency set.
-
-These constraints are part of the tested build contract. Update them only with
-schema, firmware and real-device validation.
+Check the firmware lockfile and qualify capture, playback and echo cancellation on
+the target device after changing a dependency.
 
 This repository is MIT-licensed. Espressif dependencies keep their own licenses
 and hardware restrictions; dependency source is fetched at build time rather
