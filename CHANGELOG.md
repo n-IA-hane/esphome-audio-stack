@@ -6,6 +6,15 @@
   updating Audio Stack, `esp_aec` or `esp_afe`. This applies to standalone
   configurations as well as Intercom packages. CI uses ESPHome 2026.12.0b3.
 
+- Use packed RX samples directly for rate conversion when the active I2S
+  slots match the processor inputs. Honor `buffers_in_psram` for converter
+  storage. Keep I2S DMA internal and preserve the requested audio quality.
+- Correct the real FFT permutation table size for Espressif dl_fft 0.8.0.
+  The build checks the vendor sources and keeps the original direct path
+  when a table cannot be allocated or its indices would overflow.
+- Assemble full and partial input frames in the GMF ring. Existing
+  `feed_buf_in_psram` settings remain valid. Use `feed_ring_in_psram` to
+  control the placement of that storage.
 - Support ESPHome 2026.12.0b3 speaker idle handling. Draining playback still
   releases the speaker request after the last DMA completion.
 - Update the AFE manager to GMF AI Audio 1.2.0 and both audio processors to
