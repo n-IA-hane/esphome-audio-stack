@@ -315,6 +315,56 @@ run settings. Neither is firmware telemetry or an automatic gain reading.
 The existing capture protocol, tap locations, device tasks and allocations
 are unchanged by the offline analysis.
 
+### Compare aligned AFE recordings by scene
+
+Use Python 3.12 or newer and three mono PCM16 WAVs in this order: playback
+reference, microphone input to the processor and processor output before final
+gain. Use the same sample rate, frame count and time origin. For a multichannel
+input, select and record which microphone you used. Compensate known processing
+delay before comparing samples and trim all three tracks to their shared span.
+Equal lengths alone cannot verify alignment. Keep the originals and avoid
+normalizing tracks independently.
+
+For files from `capture_audio.py`, check the original capture with `--analyze`
+before exporting aligned copies. The comparison rejects incomplete recordings,
+gaps and reported drops for original tap filenames alongside their manifest.
+It cannot detect padding introduced by another exporter.
+
+Mark known scenes in `scenes.json`. Use ordered, nonoverlapping millisecond
+intervals with an exclusive end. Leave out transitions and filter warmup.
+
+```json
+[
+  {"scene": "echo_only", "start_ms": 1000, "end_ms": 4000},
+  {"scene": "near_only", "start_ms": 5000, "end_ms": 8000},
+  {"scene": "double_talk", "start_ms": 9000, "end_ms": 12000}
+]
+```
+
+```sh
+python tools/compare_afe.py aligned/reference.wav aligned/processor_input.wav \
+  aligned/processor_output.wav scenes.json --window-ms 250 > windows.json
+```
+
+The final window of a scene can be shorter. Each window reports RMS relative
+to 32768, dBFS and counts and fractions of samples at either digital rail.
+`difference_rms_normalized` is RMS of output minus input divided by 32768.
+`difference_over_input_rms` divides the same error by input RMS instead.
+Both are sensitive to misalignment. A negative `output_minus_input_db` means
+attenuation. In double talk this may include lost near speech.
+
+The silence floor defaults to -60 dBFS and can be set with `--silence-dbfs`.
+Near-only windows require a quiet reference. Missing activity, constant
+signals on active tracks, unexpected playback and digital rail hits invalidate
+ratios. Inspect `issues` and the raw levels for those windows.
+
+Add `--aec-only` only for isolated echo cancellation at fixed unity gain,
+with AGC, noise suppression and other processing disabled. This enables
+`erle_db` only for valid speaker-only windows, calculated as 10 log10 of
+input power divided by residual output power. The operator must verify that
+no near talker is present. A silent residual gives a null ratio. Keep ERLE
+disabled when evaluating the complete AFE.
+
 ### Compare playback starts and tune one board
 
 Keep the same firmware, enclosure, speaker volume, microphone distance, wake
