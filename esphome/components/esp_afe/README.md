@@ -97,7 +97,7 @@ For the hardware and reference walkthrough, start with the
 **Dual-mic (MMR/MMNR) mode** (`se_enabled: true` with `mic_num: 2`):
 
 ```text
-[mic1 + mic2 + ref] -> |AEC| -> |Speech Enhancement/BSS| -> |post-AFE AGC| -> [clean output]
+[mic1 + mic2 + ref] -> |AEC + SE/BSS| -> |AFE output selection| -> |optional post-AFE AGC| -> [mono]
 ```
 
 > **Note**: When Speech Enhancement is active, esp-sr prioritizes BSS over NS.
@@ -361,7 +361,7 @@ TDM / codec input
                                                          |
                                                          v
                                                 AFE fetch result
-                                    official data or configured raw_data[n]
+                                             result->data (selected)
                                                          |
                                             ESP-SR target mono output
                                                          |
