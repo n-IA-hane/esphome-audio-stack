@@ -78,3 +78,46 @@ target_link_libraries(probe PRIVATE gate consumer vendor)
     symbols = subprocess.check_output(['nm',str(build/'probe')], text=True)
     assert ('model_weights' in symbols) is not webrtc
     assert (tmp_path/'vendor.c').read_text() == vendor_source
+
+
+@pytest.mark.parametrize('idf_major', [5, 6])
+def test_esp_dl_integer_prerequisite_is_scoped_to_cpp_on_idf6(tmp_path, idf_major):
+    compat = ROOT / 'esphome/components/esp_audio_stack/idf_components/esp_dl_compat'
+    (tmp_path / 'dl.cpp').write_text('''
+#if EXPECT_STDINT
+static_assert(sizeof(uint8_t) == 1);
+#elif defined(UINT8_MAX)
+#error unexpected integer header on IDF 5
+#endif
+''')
+    other = '''
+#ifdef UINT8_MAX
+#error integer header leaked to an unrelated unit
+#endif
+'''
+    (tmp_path / 'other.cpp').write_text(other)
+    (tmp_path / 'dl.c').write_text(other)
+    (tmp_path / 'CMakeLists.txt').write_text(f'''
+cmake_minimum_required(VERSION 3.20)
+project(dl_compat LANGUAGES C CXX)
+set(IDF_VERSION_MAJOR {idf_major})
+add_library(dl STATIC dl.cpp dl.c)
+target_compile_definitions(dl PRIVATE EXPECT_STDINT={int(idf_major >= 6)})
+function(idf_component_register)
+  if(NOT "${{ARGV}}" STREQUAL "REQUIRES;espressif__esp-dl")
+    message(FATAL_ERROR "ESP-DL must load before its adapter")
+  endif()
+endfunction()
+function(idf_component_get_property out component prop)
+  if(NOT component STREQUAL "espressif__esp-dl" OR NOT prop STREQUAL "COMPONENT_LIB")
+    message(FATAL_ERROR "Unexpected IDF component lookup")
+  endif()
+  set(${{out}} dl PARENT_SCOPE)
+endfunction()
+include("{compat}/CMakeLists.txt")
+add_library(other STATIC other.cpp)
+target_link_libraries(other PRIVATE dl)
+''')
+    build = tmp_path / 'build'
+    subprocess.run(['cmake', '-S', tmp_path, '-B', build], check=True)
+    subprocess.run(['cmake', '--build', build], check=True)

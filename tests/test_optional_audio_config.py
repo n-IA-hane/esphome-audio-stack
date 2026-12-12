@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,6 +85,26 @@ def test_optional_feature_composition(tmp_path, variant):
         assert expected in result.stdout + result.stderr, result.stdout + result.stderr
     else:
         assert result.returncode == 0, result.stdout + result.stderr
+        manifest = yaml.safe_load((tmp_path / "build/src/idf_component.yml").read_text())
+        deps = manifest["dependencies"]
+        assert deps["espressif/esp_audio_effects"]["version"] == "1.4.6"
+        assert "espressif/esp-dsp" not in deps
+        if variant != "raw":
+            assert deps["espressif/esp-sr"]["version"] == "2.6.2"
+            assert deps["espressif/esp-dl"]["version"] == "3.3.13"
+            assert Path(deps["esp_dl_compat"]["path"], "CMakeLists.txt").is_file()
+        else:
+            assert not {"espressif/esp-sr", "espressif/esp-dl", "esp_dl_compat"} & deps.keys()
+        if variant == "afe":
+            assert deps["espressif/gmf_ai_audio"] == {
+                "git": "https://github.com/espressif/esp-gmf.git",
+                "version": "622c7e1e0e0ed1a9742b51d5f00a118baf554700",
+                "path": "elements/gmf_ai_audio",
+            }
+            assert Path(deps["esp_sr_model_selection"]["path"], "CMakeLists.txt").is_file()
+        else:
+            assert "espressif/gmf_ai_audio" not in deps
+            assert "esp_sr_model_selection" not in deps
         defines = (tmp_path / "build/src/esphome/core/defines.h").read_text()
         for feature in ("MIC_DOWNMIX", "CAPTURE", "HARDWARE_GAIN_CONTROL"):
             assert (f"#define USE_ESP_AUDIO_STACK_{feature}" in defines) == (
@@ -111,3 +132,28 @@ def test_reported_onju_stall_warns_during_validation_without_forcing_a_new_lengt
     assert result.returncode == 0, result.stderr
     assert ("esphome-audio-stack issue #18" in result.stderr) is warn
     assert f"filter_length: {length}" in result.stdout
+
+
+def test_p4_pre_v3_afe_manifest(tmp_path):
+    """The engineering-sample board supplies its revision through ESPHome."""
+    text = (ROOT / "tests/components/esp_afe/test.esp32-p4-gmf-idf.yaml").read_text()
+    text = text.replace("board: esp32-p4_r3-evboard", "board: esp32-p4-evboard")
+    text += f"""
+external_components:
+  - source:
+      type: local
+      path: {ROOT / 'esphome/components'}
+    components: [esp_audio_stack, esp_afe]
+"""
+    path = tmp_path / "p4.yaml"
+    path.write_text(text)
+    result = subprocess.run(
+        [sys.executable, "-m", "esphome", "compile", "--only-generate", str(path)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    deps = yaml.safe_load(next(tmp_path.rglob("src/idf_component.yml")).read_text())["dependencies"]
+    assert deps["espressif/esp_audio_effects"]["version"] == "1.3.0~1"
+    assert deps["espressif/esp-sr"]["version"] == "2.6.2"
+    assert deps["espressif/esp-dl"]["version"] == "3.3.13"
+    assert deps["espressif/esp_codec_dev"]["version"] == "2.0.0-beta5"

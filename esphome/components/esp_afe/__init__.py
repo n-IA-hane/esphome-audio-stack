@@ -4,6 +4,7 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import psram
 from esphome.components.esp32 import add_idf_component
+from esphome.components.esp_audio_stack.esp_sr import add_esp_sr_dependencies
 import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.const import CONF_ID, CONF_MODE, CONF_TYPE, Framework
@@ -325,14 +326,10 @@ async def to_code(config):
         add_idf_component(
             name="espressif/gmf_ai_audio",
             repo="https://github.com/espressif/esp-gmf.git",
-            # Official GMF accepts ESP-SR 2.6.*. Keep the DSP pin below while
-            # changing only the provider; the manager contract is unchanged.
-            ref="5adde3e2a214d643635ae036e30c2fa5e89f41b3",
+            ref="622c7e1e0e0ed1a9742b51d5f00a118baf554700",  # Official GMF v1.2
             path="elements/gmf_ai_audio",
         )
-    add_idf_component(name="espressif/esp-sr", ref="2.6.0")
-    # ESP-SR 2.6.0 needs the registration API removed in ESP-DL 3.3.16.
-    add_idf_component(name="espressif/esp-dl", ref="3.3.15")
+    add_esp_sr_dependencies()
     add_idf_component(
         name="esp_sr_model_selection",
         path=str(Path(__file__).parent / "idf_components" / "esp_sr_model_selection"),

@@ -3,7 +3,7 @@ import logging
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import psram
-from esphome.components.esp32 import add_idf_component
+from esphome.components.esp_audio_stack.esp_sr import add_esp_sr_dependencies
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_SAMPLE_RATE, Framework
 from esphome.core import CORE
@@ -84,12 +84,7 @@ async def to_code(config):
 
     cg.add_define("USE_AUDIO_PROCESSOR")
 
-    # esp_aec wraps the ESP-SR v2 low-level afe_aec API directly so no-codec
-    # devices do not need the full GMF pipeline or codec stack. Track the
-    # current 2.x line for Espressif's full-duplex AEC fixes.
-    add_idf_component(name="espressif/esp-sr", ref="2.6.0")
-    # ESP-SR 2.6.0 needs the registration API removed in ESP-DL 3.3.16.
-    add_idf_component(name="espressif/esp-dl", ref="3.3.15")
+    add_esp_sr_dependencies()
 
 
 @automation.register_action(

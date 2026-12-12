@@ -3,22 +3,16 @@
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 from test_volume_reference_runtime import method
 
 
 ROOT = Path(__file__).resolve().parents[1]
 AFE = ROOT / "esphome" / "components" / "esp_afe"
-AEC = ROOT / "esphome" / "components" / "esp_aec"
 
 
 def read(name: str) -> str:
     return (AFE / name).read_text(encoding="utf-8")
-
-
-def read_aec(name: str) -> str:
-    return (AEC / name).read_text(encoding="utf-8")
 
 
 def test_aec_is_initialized_for_live_control() -> None:
@@ -136,36 +130,9 @@ def test_manager_has_no_parallel_gmf_element_or_wakeup_pipeline() -> None:
     assert "esp_gmf_afe_manager_set_result_cb" in cpp
 
 
-def test_esp_afe_uses_current_espressif_afe_dependencies() -> None:
-    init = read("__init__.py")
-    aec_init = read_aec("__init__.py")
-
-    dependencies = []
-    for source in (init, aec_init):
-        dependencies.append([
-            {keyword.arg: keyword.value.value for keyword in node.keywords
-             if isinstance(keyword.value, ast.Constant)}
-            for node in ast.walk(ast.parse(source))
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id == "add_idf_component"
-        ])
-    afe_dependencies, aec_dependencies = dependencies
-    gmf = next(item for item in afe_dependencies
-               if item.get("name") == "espressif/gmf_ai_audio" and "repo" in item)
-    assert (gmf["repo"], gmf["ref"], gmf["path"]) == (
-        "https://github.com/espressif/esp-gmf.git",
-        "5adde3e2a214d643635ae036e30c2fa5e89f41b3",
-        "elements/gmf_ai_audio",
-    )
-    assert {"name": "espressif/esp-sr", "ref": "2.6.0"} in afe_dependencies
-    assert {"name": "espressif/esp-dl", "ref": "3.3.15"} in afe_dependencies
+def test_esp_afe_keeps_an_explicit_local_manager_override() -> None:
     assert not (AFE / "idf_components" / "gmf_ai_audio").exists()
-    assert 'ref="0.8.3"' not in init
-    assert {"name": "espressif/esp-sr", "ref": "2.6.0"} in aec_dependencies
-    assert {"name": "espressif/esp-dl", "ref": "3.3.15"} in aec_dependencies
-    assert 'ref="^2.4.4"' not in aec_init
-    assert 'name="espressif/esp-dsp"' not in init + aec_init
-    assert 'path=source' in init
+    assert "path=source" in read("__init__.py")
 
 
 def test_afe_rebuild_timeout_never_destroys_a_busy_instance() -> None:
