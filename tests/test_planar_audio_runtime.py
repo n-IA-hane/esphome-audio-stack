@@ -56,7 +56,7 @@ int main(){
   size_t memory[2]{};
   for(unsigned mode=0;mode<2;mode++){
    mic[mode].assign(count+2,12345);other[mode].assign(count*2+2,23456);ref[mode].assign(count+2,3456);
-   MultiChannelAudioEffectsRateConverterImpl cvt;cvt.init(ratio,3,16000*ratio,16000,3,1);
+   MultiChannelAudioEffectsRateConverterImpl cvt;cvt.init(ratio,3,16000*ratio,16000,3,1,false);
    int16_t*primary=mic[mode].data()+1,*secondary=other[mode].data()+1,*reference=ref[mode].data()+1;
 // PREPARE
    memory[mode]=live_bytes();

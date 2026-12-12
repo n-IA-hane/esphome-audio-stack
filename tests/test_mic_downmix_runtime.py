@@ -41,7 +41,7 @@ int main(int argc,char**argv){
   uint8_t offsets[3]={2,0,1};if(stride==2){offsets[0]=1;offsets[1]=0;}if(mics==1&&ref)offsets[1]=1;
   {
     MultiChannelAudioEffectsRateConverterImpl c;
-    c.init(ratio,channels,16000*ratio,16000,3,1);
+    c.init(ratio,channels,16000*ratio,16000,3,1,false);
     std::vector<int16_t> in16(count*ratio*stride),mono(count+2,12345),interleaved(count*mics,12345),reference(count+2,12345);
     std::vector<int32_t> in32(in16.size());
     assert(c.prepare(count*ratio,count,channels,stride,bits==32,

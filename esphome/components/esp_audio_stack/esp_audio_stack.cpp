@@ -303,11 +303,11 @@ void ESPAudioStack::setup() {
   }
 #ifdef USE_ESP_AUDIO_STACK_MONO_RX
   this->mic_rate_converter_.init(this->rate_conversion_ratio_, this->sample_rate_, this->get_output_sample_rate(),
-                                 this->rate_cvt_complexity_, this->rate_cvt_perf_type_);
+                                 this->rate_cvt_complexity_, this->rate_cvt_perf_type_, this->buffers_in_psram_);
 #endif
 #ifdef USE_ESP_AUDIO_STACK_MONO_REF
   this->play_ref_rate_converter_.init(this->rate_conversion_ratio_, this->sample_rate_, this->get_output_sample_rate(),
-                                      this->rate_cvt_complexity_, this->rate_cvt_perf_type_);
+                                      this->rate_cvt_complexity_, this->rate_cvt_perf_type_, this->buffers_in_psram_);
 #endif
   // rx_rate_converter_ is initialized inside audio_session_ once the processor has
   // reported its frame_spec and we know how many channels the RX stream carries.

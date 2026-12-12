@@ -28,24 +28,20 @@ inline int16_t average_microphones(int16_t first, int16_t second) {
 }
 #endif
 
-int16_t *alloc_internal(size_t count, const char *who) {
-  auto *p = static_cast<int16_t *>(heap_caps_malloc(count * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  if (p == nullptr) {
-    ESP_LOGE(who, "audio effects buffer alloc failed: %u bytes, %u internal free, %u largest",
-             static_cast<unsigned>(count * sizeof(int16_t)),
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
-  }
-  return p;
-}
-
-bool ensure_buffer(int16_t *&ptr, size_t &cap, size_t needed, const char *who) {
+// These are CPU scratch buffers. The I2S driver owns its DMA buffers separately.
+bool ensure_buffer(int16_t *&ptr, size_t &cap, size_t needed, bool in_psram, const char *who) {
   if (cap >= needed)
     return true;
   if (ptr != nullptr)
     heap_caps_free(ptr);
-  ptr = alloc_internal(needed, who);
+  const uint32_t caps = (in_psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL) | MALLOC_CAP_8BIT;
+  ptr = static_cast<int16_t *>(heap_caps_malloc(needed * sizeof(int16_t), caps));
   cap = ptr != nullptr ? needed : 0;
+  if (ptr == nullptr) {
+    ESP_LOGE(who, "audio effects buffer alloc failed: %u bytes, %u %s free, %u largest",
+             static_cast<unsigned>(needed * sizeof(int16_t)), static_cast<unsigned>(heap_caps_get_free_size(caps)),
+             in_psram ? "PSRAM" : "internal", static_cast<unsigned>(heap_caps_get_largest_free_block(caps)));
+  }
   return ptr != nullptr;
 }
 
@@ -303,7 +299,12 @@ class AudioEffectsRateConverterImpl {
       heap_caps_free(this->output_);
   }
 
-  void init(uint32_t ratio, uint32_t src_rate, uint32_t dest_rate, uint8_t complexity, uint8_t perf_type) {
+  void init(uint32_t ratio, uint32_t src_rate, uint32_t dest_rate, uint8_t complexity,
+            uint8_t perf_type, bool buffers_in_psram) {
+    if (this->buffers_in_psram_ != buffers_in_psram) {
+      this->buffers_in_psram_ = buffers_in_psram;
+      this->scratch_cap_ = this->output_cap_ = 0;
+    }
     this->ratio_ = ratio;
     this->src_rate_ = src_rate;
     this->dest_rate_ = dest_rate;
@@ -321,7 +322,7 @@ class AudioEffectsRateConverterImpl {
     }
     if (this->ratio_ <= 1)
       return true;
-    if (source_32bit && !ensure_buffer(this->scratch_, this->scratch_cap_, in_count, "RateCvt"))
+    if (source_32bit && !ensure_buffer(this->scratch_, this->scratch_cap_, in_count, this->buffers_in_psram_, "RateCvt"))
       return false;
     return this->prepare_output_(in_count, in_count / this->ratio_);
   }
@@ -362,7 +363,7 @@ class AudioEffectsRateConverterImpl {
     if (this->ratio_ <= 1) {
       return this->bit_cvt_.process(in, static_cast<uint32_t>(in_count), out, "mono32");
     }
-    if (!ensure_buffer(this->scratch_, this->scratch_cap_, in_count, "RateCvt"))
+    if (!ensure_buffer(this->scratch_, this->scratch_cap_, in_count, this->buffers_in_psram_, "RateCvt"))
       return false;
     if (!this->bit_cvt_.process(in, static_cast<uint32_t>(in_count), this->scratch_, "mono32"))
       return false;
@@ -374,12 +375,14 @@ class AudioEffectsRateConverterImpl {
     if (!this->rate_cvt_.prepare(in_count, out_count))
       return false;
     const auto capacity = this->rate_cvt_.capacity();
-    return capacity == out_count || ensure_buffer(this->output_, this->output_cap_, capacity, "RateCvtOut");
+    return capacity == out_count ||
+           ensure_buffer(this->output_, this->output_cap_, capacity, this->buffers_in_psram_, "RateCvtOut");
   }
 
   uint32_t ratio_{1};
   uint32_t src_rate_{0};
   uint32_t dest_rate_{0};
+  bool buffers_in_psram_{false};
   RateCvtHandle rate_cvt_;
   BitCvtHandle bit_cvt_;
   int16_t *scratch_{nullptr};
@@ -406,7 +409,15 @@ class MultiChannelAudioEffectsRateConverterImpl {
   }
 
   void init(uint32_t ratio, uint8_t num_channels, uint32_t src_rate, uint32_t dest_rate, uint8_t complexity,
-            uint8_t perf_type) {
+            uint8_t perf_type, bool buffers_in_psram) {
+    if (this->buffers_in_psram_ != buffers_in_psram) {
+      this->buffers_in_psram_ = buffers_in_psram;
+      this->bit_scratch_cap_ = 0;
+      for (size_t i = 0; i < MAX_RATE_CVT_CHANNELS; i++) {
+        this->deintlv_cap_[i] = 0;
+        this->out_cap_[i] = 0;
+      }
+    }
     this->ratio_ = ratio;
     this->src_rate_ = src_rate;
     this->dest_rate_ = dest_rate;
@@ -565,7 +576,7 @@ class MultiChannelAudioEffectsRateConverterImpl {
 
   bool ensure_bit_conversion_(uint8_t source_channels, size_t in_count) {
     const size_t sample_slots = in_count * source_channels;
-    if (!ensure_buffer(this->bit_scratch_, this->bit_scratch_cap_, sample_slots, "AEBitCvt"))
+    if (!ensure_buffer(this->bit_scratch_, this->bit_scratch_cap_, sample_slots, this->buffers_in_psram_, "AEBitCvt"))
       return false;
     this->bit_cvt_.init(this->src_rate_, source_channels, 32, 16);
     return this->bit_cvt_.ready();
@@ -575,7 +586,7 @@ class MultiChannelAudioEffectsRateConverterImpl {
     if (source_channels == 0 || source_channels > MAX_RATE_CVT_CHANNELS)
       return false;
     for (uint8_t c = 0; c < source_channels; c++) {
-      if (!ensure_buffer(this->deintlv_ch_[c], this->deintlv_cap_[c], in_count, "AEDeintlv"))
+      if (!ensure_buffer(this->deintlv_ch_[c], this->deintlv_cap_[c], in_count, this->buffers_in_psram_, "AEDeintlv"))
         return false;
     }
     return true;
@@ -590,7 +601,7 @@ class MultiChannelAudioEffectsRateConverterImpl {
     for (uint8_t c = 0; c < this->channels_; c++) {
       if (capacity == out_count && ((c == 0 && mic_mono != nullptr) || (c == 1 && mic_secondary != nullptr) ||
                                     (c == num_mic_ch && ref_out != nullptr))) continue;
-      if (!ensure_buffer(this->out_ch_[c], this->out_cap_[c], capacity, "MCRateCvt"))
+      if (!ensure_buffer(this->out_ch_[c], this->out_cap_[c], capacity, this->buffers_in_psram_, "MCRateCvt"))
         return false;
     }
     return true;
@@ -600,6 +611,7 @@ class MultiChannelAudioEffectsRateConverterImpl {
   uint32_t src_rate_{0};
   uint32_t dest_rate_{0};
   uint8_t channels_{0};
+  bool buffers_in_psram_{false};
   RateCvtHandle rate_cvt_;
   BitCvtHandle bit_cvt_;
   int16_t *deintlv_ch_[MAX_RATE_CVT_CHANNELS]{};
@@ -615,8 +627,8 @@ class MultiChannelAudioEffectsRateConverterImpl {
 AudioEffectsRateConverter::AudioEffectsRateConverter() : impl_(std::make_unique<AudioEffectsRateConverterImpl>()) {}
 AudioEffectsRateConverter::~AudioEffectsRateConverter() = default;
 void AudioEffectsRateConverter::init(uint32_t ratio, uint32_t src_rate, uint32_t dest_rate, uint8_t complexity,
-                                     uint8_t perf_type) {
-  this->impl_->init(ratio, src_rate, dest_rate, complexity, perf_type);
+                                     uint8_t perf_type, bool buffers_in_psram) {
+  this->impl_->init(ratio, src_rate, dest_rate, complexity, perf_type, buffers_in_psram);
 }
 void AudioEffectsRateConverter::reset() { this->impl_->reset(); }
 bool AudioEffectsRateConverter::prepare(size_t in_count, bool source_32bit) {
@@ -640,8 +652,9 @@ MultiChannelAudioEffectsRateConverter::MultiChannelAudioEffectsRateConverter()
     : impl_(std::make_unique<MultiChannelAudioEffectsRateConverterImpl>()) {}
 MultiChannelAudioEffectsRateConverter::~MultiChannelAudioEffectsRateConverter() = default;
 void MultiChannelAudioEffectsRateConverter::init(uint32_t ratio, uint8_t num_channels, uint32_t src_rate,
-                                                 uint32_t dest_rate, uint8_t complexity, uint8_t perf_type) {
-  this->impl_->init(ratio, num_channels, src_rate, dest_rate, complexity, perf_type);
+                                                 uint32_t dest_rate, uint8_t complexity,
+                                                 uint8_t perf_type, bool buffers_in_psram) {
+  this->impl_->init(ratio, num_channels, src_rate, dest_rate, complexity, perf_type, buffers_in_psram);
 }
 void MultiChannelAudioEffectsRateConverter::reset() { this->impl_->reset(); }
 bool MultiChannelAudioEffectsRateConverter::prepare(size_t in_count, size_t out_count, uint8_t num_channels,

@@ -222,7 +222,7 @@ int main(){
  }
  const auto expected_rate_opens=ratio>1?1u:0u;
  {
-   AudioEffectsRateConverterImpl c;c.init(ratio,16000*ratio,16000,3,1);
+   AudioEffectsRateConverterImpl c;c.init(ratio,16000*ratio,16000,3,1,false);
    assert(c.prepare(in_count,false));
    assert(allocation_calls==0&&live_bytes()==0); // 16-bit samples go directly to the rate converter.
    assert(rate_open_calls==expected_rate_opens&&rate_opens==expected_rate_opens&&bit_opens==0);
@@ -262,7 +262,7 @@ int main(){
 def test_mono_16bit_prepare_still_reports_rate_converter_open_failure(tmp_path):
     code = mono_converter_fixture() + r"""
 int main(){
- AudioEffectsRateConverterImpl c;c.init(3,48000,16000,3,1);
+ AudioEffectsRateConverterImpl c;c.init(3,48000,16000,3,1,false);
  rate_open_failure=true;
  assert(!c.prepare(768,false));
  assert(rate_open_calls==1&&rate_opens==0&&bit_opens==0);
@@ -377,7 +377,7 @@ int main() {
   const uint8_t offsets[]={0,2,1};
   {
     MultiChannelAudioEffectsRateConverterImpl c;
-    c.init(3,3,48000,16000,3,1);
+    c.init(3,3,48000,16000,3,1,false);
     assert(c.prepare(input,n,3,4,false,a,r,2,b));
     const auto allocs=allocation_calls,queries=rate_queries;
     for(int pass=0;pass<4;++pass) {
@@ -392,7 +392,7 @@ int main() {
   }
   for(bool is_wide : {false,true}) {
     AudioEffectsRateConverterImpl c;
-    c.init(3,48000,16000,3,1);
+    c.init(3,48000,16000,3,1,false);
     assert(c.prepare(input,is_wide));
     const auto allocs=allocation_calls,queries=rate_queries;
     for(int pass=0;pass<4;++pass) {
@@ -409,8 +409,108 @@ int main() {
   assert(ref.front()==1234 && ref.back()==1234 && allocations.empty());
   rate_query_failure=true;
   AudioEffectsRateConverterImpl c;
-  c.init(3,48000,16000,3,1);
+  c.init(3,48000,16000,3,1,false);
   assert(!c.prepare(input,false));
 }
 """
     compile_run(tmp_path, code)
+
+
+def test_rate_converter_buffer_placement_and_preparation_failure(tmp_path):
+    """Include the public wrappers so the configured heap must reach each allocation."""
+    header = (COMPONENT / "esp_audio_stack.h").read_text()
+    source = (COMPONENT / "audio_effects_rate_converter.cpp").read_text()
+    fixture = (ROOT / "tests/fixtures/rate_conversion.cpp").read_text()
+    declarations = header[header.index("class AudioEffectsRateConverterImpl;"):header.index("/// Full-duplex I2S")]
+    implementation = source[source.index("namespace {"):source.index("#endif  // esp-audio-libs headers available")]
+    # Compile the actual setup and session calls with the production converter signatures.
+    setup = method((COMPONENT / "esp_audio_stack.cpp").read_text(), "void ESPAudioStack::setup()")
+    session = method((COMPONENT / "audio_pipeline.cpp").read_text(), "bool ESPAudioStack::prepare_audio_context_(")
+
+    def init_calls(body, names):
+        calls = []
+        for name in names:
+            start = body.index(f"this->{name}_rate_converter_.init(")
+            calls.append(body[start:body.index(";", start) + 1])
+        return "\n".join(calls)
+
+    code = fixture + "\n#include <memory>\n" + declarations + implementation + r"""
+struct Pipeline {
+  AudioEffectsRateConverter mic_rate_converter_, play_ref_rate_converter_;
+  MultiChannelAudioEffectsRateConverter rx_rate_converter_;
+  uint32_t rate_conversion_ratio_=3, sample_rate_=48000;
+  uint8_t rate_cvt_complexity_=3, rate_cvt_perf_type_=1;
+  bool buffers_in_psram_=false;
+  uint32_t get_output_sample_rate() const { return 16000; }
+  void setup() {
+""" + init_calls(setup, ("mic", "play_ref")) + r"""
+  }
+  void session() {
+    struct { unsigned ratio=3, rx_rate_converter_channels=3; } ctx;
+""" + init_calls(session, ("mic", "play_ref", "rx")) + r"""
+  }
+};
+int main() {
+  constexpr size_t input=768, n=256;
+  rate_extra=128;  // SDK requires capacity for 384 samples per output.
+  int16_t tdm[input*4]{}, first[n], second[n], ref[n];
+  int32_t wide[input*4]{};
+  const uint8_t offsets[]={0,2,1};
+  {
+    Pipeline pipeline;
+    for(bool psram : {true,false,true}) {
+      pipeline.buffers_in_psram_=psram;
+      expected_caps=(psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL) | MALLOC_CAP_8BIT;
+      const auto before=allocation_calls;
+      pipeline.setup();
+      assert(pipeline.mic_rate_converter_.prepare(input,true));
+      assert(pipeline.play_ref_rate_converter_.prepare(input,false));
+      pipeline.session();
+      assert(pipeline.mic_rate_converter_.prepare(input,true));
+      assert(pipeline.play_ref_rate_converter_.prepare(input,false));
+      assert(pipeline.rx_rate_converter_.prepare(input,n,3,4,true,first,ref,2,second));
+      // Mono scratch + two mono outputs + TDM scratch + three input and output planes.
+      assert(allocation_calls==before+10);
+    }
+  }
+  assert(allocations.empty());
+  for(bool psram : {false,true}) {
+    expected_caps=(psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL) | MALLOC_CAP_8BIT;
+    for(bool wide_input : {false,true}) {
+      MultiChannelAudioEffectsRateConverter c;
+      if(psram)c.init(3,3,48000,16000,3,1,true);
+      else c.init(3,3,48000,16000);
+      assert(c.prepare(input,n,3,4,wide_input,first,ref,2,second));
+      assert(live_bytes()==6912+(wide_input ? sizeof(tdm) : 0));
+      const auto prepared=allocation_calls;
+      for(int frame=0;frame<8;++frame)
+        assert(wide_input ? c.process_planar_32(wide,n,4,offsets,first,second,ref,2)
+                          : c.process_planar(tdm,n,4,offsets,first,second,ref,2));
+      assert(allocation_calls==prepared);
+    }
+    assert(allocations.empty());
+    {
+      AudioEffectsRateConverter c;
+      if(psram)c.init(3,48000,16000,3,1,true);
+      else c.init(3,48000,16000);
+      assert(c.prepare(input,true));
+      assert(live_bytes()==(input+n+rate_extra)*sizeof(int16_t));
+      const auto prepared=allocation_calls;
+      for(int frame=0;frame<8;++frame)assert(c.process_strided_32(wide,first,n,1,0));
+      assert(allocation_calls==prepared);
+    }
+    assert(allocations.empty());
+  }
+  {
+    MultiChannelAudioEffectsRateConverter c;
+    c.init(3,3,48000,16000,3,1,true);
+    fail_allocation=allocation_calls+2;
+    assert(!c.prepare(input,n,3,4,false,first,ref,2,second));
+    assert(allocation_calls==fail_allocation);
+    assert(c.prepare(input,n,3,4,false,first,ref,2,second));
+    assert(live_bytes()==6912);
+  }
+  assert(allocations.empty());
+}
+"""
+    compile_run(tmp_path, code, "-DUSE_ESP_AUDIO_STACK_MONO_RX", "-DUSE_ESP_AUDIO_STACK_MULTI_RX")

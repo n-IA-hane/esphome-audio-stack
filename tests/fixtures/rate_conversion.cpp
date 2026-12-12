@@ -11,11 +11,18 @@
 #include <vector>
 #define ESP_LOGE(...) ((void)0)
 constexpr const char *TAG="test";
-constexpr unsigned MALLOC_CAP_INTERNAL=1,MALLOC_CAP_8BIT=2;
+constexpr unsigned MALLOC_CAP_INTERNAL=1,MALLOC_CAP_8BIT=2,MALLOC_CAP_SPIRAM=4;
 constexpr uint8_t MAX_RATE_CVT_CHANNELS=3;
 std::map<void*,size_t> allocations;
 unsigned allocation_calls=0;
-void *heap_caps_malloc(size_t n,unsigned){++allocation_calls;auto p=std::malloc(n);if(p)allocations[p]=n;return p;}
+unsigned expected_caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT,fail_allocation=0;
+void *heap_caps_malloc(size_t n,unsigned caps){
+  assert(caps==expected_caps);
+  if(++allocation_calls==fail_allocation)return nullptr;
+  auto p=std::malloc(n);
+  if(p)allocations[p]=n;
+  return p;
+}
 void heap_caps_free(void*p){allocations.erase(p);std::free(p);}
 size_t heap_caps_get_free_size(unsigned){return 1024*1024;}
 size_t heap_caps_get_largest_free_block(unsigned){return 1024*1024;}

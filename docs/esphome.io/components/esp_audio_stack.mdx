@@ -159,7 +159,7 @@ ADC slot. YAML slot numbers remain physical bus positions after DMA packing.
 - **task_priority** (*Optional*, int): Audio task priority, from `1` to `24`. Defaults to `19`.
 - **task_core** (*Optional*, int): Core pinning, `-1` to `1`. Defaults to `0`.
 - **task_stack_size** (*Optional*, int): Audio task stack in bytes, from `4096` to `32768`. Defaults to `8192`.
-- **buffers_in_psram** (*Optional*, boolean): Place non-DMA audio buffers in PSRAM. Defaults to `false`.
+- **buffers_in_psram** (*Optional*, boolean): Place non-DMA audio buffers in PSRAM, including rate converter scratch and output buffers. I2S DMA buffers stay in internal RAM. Defaults to `false`.
 - **audio_task_stack_in_psram** (*Optional*, boolean): Place the audio task stack in PSRAM through ESPHome's PSRAM task-stack helper. Defaults to `false`.
 - **aec_ref_ring_in_psram** (*Optional*, boolean): Place the AEC reference ring in PSRAM. Defaults to `false`.
 - **telemetry** (*Optional*, boolean): Enable per-stage diagnostics. Defaults to `false`.

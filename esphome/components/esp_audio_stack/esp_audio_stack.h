@@ -113,7 +113,7 @@ class AudioEffectsRateConverter {
   AudioEffectsRateConverter &operator=(const AudioEffectsRateConverter &) = delete;
 
   void init(uint32_t ratio, uint32_t src_rate = 0, uint32_t dest_rate = 0, uint8_t complexity = 3,
-            uint8_t perf_type = 1);
+            uint8_t perf_type = 1, bool buffers_in_psram = false);
   void reset();
 
   // Contiguous int16 input.
@@ -142,7 +142,7 @@ class MultiChannelAudioEffectsRateConverter {
   MultiChannelAudioEffectsRateConverter &operator=(const MultiChannelAudioEffectsRateConverter &) = delete;
 
   void init(uint32_t ratio, uint8_t num_channels, uint32_t src_rate = 0, uint32_t dest_rate = 0, uint8_t complexity = 3,
-            uint8_t perf_type = 1);
+            uint8_t perf_type = 1, bool buffers_in_psram = false);
   void reset();
   // Preallocate scratch and per-channel output buffers before the first
   // realtime TDM/stereo conversion frame. Optional mono/ref destinations are

@@ -509,11 +509,11 @@ bool ESPAudioStack::prepare_audio_context_(AudioTaskCtx &ctx, bool require_proce
 
 #ifdef USE_ESP_AUDIO_STACK_MONO_RX
   this->mic_rate_converter_.init(ctx.ratio, this->sample_rate_, this->get_output_sample_rate(),
-                                 this->rate_cvt_complexity_, this->rate_cvt_perf_type_);
+                                 this->rate_cvt_complexity_, this->rate_cvt_perf_type_, this->buffers_in_psram_);
 #endif
 #ifdef USE_ESP_AUDIO_STACK_MONO_REF
   this->play_ref_rate_converter_.init(ctx.ratio, this->sample_rate_, this->get_output_sample_rate(),
-                                      this->rate_cvt_complexity_, this->rate_cvt_perf_type_);
+                                      this->rate_cvt_complexity_, this->rate_cvt_perf_type_, this->buffers_in_psram_);
 #endif
 
   // Determine frame sizes: processors may consume and produce different frame
@@ -574,7 +574,7 @@ bool ESPAudioStack::prepare_audio_context_(AudioTaskCtx &ctx, bool require_proce
     }
     this->rx_rate_converter_.init(ctx.ratio, ctx.rx_rate_converter_channels, this->sample_rate_,
                                   this->get_output_sample_rate(), this->rate_cvt_complexity_,
-                                  this->rate_cvt_perf_type_);
+                                  this->rate_cvt_perf_type_, this->buffers_in_psram_);
   }
 #endif
 

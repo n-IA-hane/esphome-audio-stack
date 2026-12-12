@@ -209,7 +209,7 @@ Task, memory and diagnostics:
   single-core SoC variants. Defaults to ``0``.
 - **task_stack_size** (*Optional*, int): Audio task stack in bytes, ``4096`` to ``32768``. Defaults to ``8192``.
 - **buffers_in_psram** (*Optional*, boolean): Place eligible non-DMA audio
-  buffers in PSRAM. The amount follows the active topology/frame sizes; DMA
+  buffers in PSRAM, including rate converter scratch and output buffers. DMA
   buffers remain internal. Defaults to ``false``.
 - **speaker_buffer_in_psram** (*Optional*, boolean): Prefer PSRAM for the
   speaker's PCM staging ring with an internal fallback, default ``true``.
