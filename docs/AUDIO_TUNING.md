@@ -530,6 +530,37 @@ calls and return values. It adds no model or inference observer. Session,
 overflow and payload checksums are evidence to validate, not acoustic proof.
 Keep it false for ordinary capture and normal firmware.
 
+### Compare BSS output selection offline
+
+Enable both AFE output points above in the same capture. Run the analyzer on
+the directory containing `manifest.json`, `afe_selected.wav` and
+`afe_separated.wav`. It reads the files locally and prints only aggregate JSON.
+
+```bash
+python tools/analyze_bss.py captures/board-run-01
+```
+
+Each comparison covers one complete fetch, even if its length differs from
+the audio task period. The analyzer requires matching generation, sequence,
+timestamp, position and frame count, and rejects incomplete captures, reported
+drops and gaps. It compares signed 16-bit samples exactly, without gain
+compensation or lag search. The default silence threshold is -60 dBFS.
+Use `--silence-dbfs` to change it. The threshold applies to the selected PCM.
+
+`unique_matches_by_plane` counts fetches with exactly one matching recorded
+plane. The row and column of `adjacent_match_changes` are the previous and
+current indices, starting at zero. Silent, constant, ambiguous and unmatched
+fetches interrupt the sequence. A match is evidence of PCM equality only.
+These taps do not record the trigger index or identify physical microphones.
+A mismatch can also result from gain processing.
+
+The standard receiver omits channel 2. Never infer its selection from a
+mismatch. If an independent synchronized recording of the same fetches is
+available, add `--raw-data path/to/raw.wav`. This requires interleaved
+`raw_data` channels 0, 1, 2 in a 16 kHz PCM16 WAV. The tool verifies both
+recorded planes sample by sample before including channel 2. The AFE feed
+contains microphone and reference inputs and cannot serve as this recording.
+
 The optional `esp_audio_stack.enable_test_input` defaults to false. It exposes
 a synchronous, borrowed-buffer injection callback for a separately configured
 test source; it does not create a source, server or player. Leave it false
