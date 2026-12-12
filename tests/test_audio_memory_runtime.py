@@ -357,3 +357,60 @@ int main() {
 '''
     flags = ("-DUSE_ESP_AUDIO_STACK_STEREO_TX", "-DUSE_ESP_AUDIO_STACK_32BIT") if wide_tx else ()
     compile_run(tmp_path, code, *flags)
+
+
+def test_rate_converter_capacity_is_separate_from_delivered_frame(tmp_path):
+    """48 kHz TDM, 16 kHz AFE and a 256-sample period with the 1.4.6 capacity check."""
+    source = (COMPONENT / "audio_effects_rate_converter.cpp").read_text()
+    multi = method(source, "class MultiChannelAudioEffectsRateConverterImpl") + ";\n"
+    code = mono_converter_fixture() + "\n" + multi + r"""
+int main() {
+  constexpr size_t n=256, input=3*n;
+  rate_extra=128;
+  std::vector<int16_t> tdm(input*4), mono(input), first(n+2,1234), second(n+2,1234), ref(n+2,1234);
+  std::vector<int32_t> wide(input);
+  for(size_t i=0;i<input;++i) {
+    mono[i]=tdm[i*4]=i; tdm[i*4+2]=1000+i; tdm[i*4+1]=2000+i;
+    wide[i]=int32_t(mono[i])*65536;
+  }
+  int16_t *a=first.data()+1, *b=second.data()+1, *r=ref.data()+1;
+  const uint8_t offsets[]={0,2,1};
+  {
+    MultiChannelAudioEffectsRateConverterImpl c;
+    c.init(3,3,48000,16000,3,1);
+    assert(c.prepare(input,n,3,4,false,a,r,2,b));
+    const auto allocs=allocation_calls,queries=rate_queries;
+    for(int pass=0;pass<4;++pass) {
+      assert(c.process_planar(tdm.data(),n,4,offsets,a,b,r,2));
+      for(size_t i=0;i<n;++i)assert(a[i]==3*i && b[i]==1000+3*i && r[i]==2000+3*i);
+    }
+    assert(allocation_calls==allocs && rate_queries==queries && queries>0);
+    rate_short_frame=true;
+    a[0]=42;
+    assert(!c.process_planar(tdm.data(),n,4,offsets,a,b,r,2) && a[0]==42);
+    rate_short_frame=false;
+  }
+  for(bool is_wide : {false,true}) {
+    AudioEffectsRateConverterImpl c;
+    c.init(3,48000,16000,3,1);
+    assert(c.prepare(input,is_wide));
+    const auto allocs=allocation_calls,queries=rate_queries;
+    for(int pass=0;pass<4;++pass) {
+      assert(is_wide ? c.process_strided_32(wide.data(),a,n,1,0) : c.process(mono.data(),a,input));
+      for(size_t i=0;i<n;++i)assert(a[i]==3*i);
+    }
+    assert(allocation_calls==allocs && rate_queries==queries);
+    rate_short_frame=true;
+    a[0]=42;
+    assert(!c.process(mono.data(),a,input) && a[0]==42);
+    rate_short_frame=false;
+  }
+  assert(first.front()==1234 && first.back()==1234 && second.front()==1234 && second.back()==1234);
+  assert(ref.front()==1234 && ref.back()==1234 && allocations.empty());
+  rate_query_failure=true;
+  AudioEffectsRateConverterImpl c;
+  c.init(3,48000,16000,3,1);
+  assert(!c.prepare(input,false));
+}
+"""
+    compile_run(tmp_path, code)

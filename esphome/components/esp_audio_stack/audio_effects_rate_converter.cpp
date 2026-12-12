@@ -217,25 +217,43 @@ class RateCvtHandle {
     return false;
   }
 
-  bool process(int16_t *in, size_t in_count, int16_t *out, size_t expected_out, const char *scope) {
-    if (!this->ready())
+  // The SDK can require more writable samples per channel than the exact frame it returns.
+  // Query once per handle and input size, before the audio session starts.
+  bool prepare(size_t in_count, size_t expected_out) {
+    if (in_count == 0 || in_count > UINT32_MAX || in_count % this->ratio_ != 0 ||
+        in_count / this->ratio_ != expected_out || !this->ready())
       return false;
-    uint32_t out_samples = static_cast<uint32_t>(expected_out);
+    if (this->input_count_ == in_count)
+      return true;
+    uint32_t capacity = 0;
+    const auto err = esp_ae_rate_cvt_get_max_out_sample_num(this->handle_, static_cast<uint32_t>(in_count), &capacity);
+    if (err != ESP_AE_ERR_OK || capacity < expected_out || capacity > SIZE_MAX / sizeof(int16_t)) {
+      ESP_LOGE(TAG, "Invalid rate converter capacity: err=%d capacity=%u expected=%u", static_cast<int>(err),
+               static_cast<unsigned>(capacity), static_cast<unsigned>(expected_out));
+      return false;
+    }
+    this->input_count_ = in_count;
+    this->capacity_ = capacity;
+    return true;
+  }
+
+  uint32_t capacity() const { return this->capacity_; }
+
+  bool process(int16_t *in, size_t in_count, int16_t *out, size_t expected_out, const char *scope) {
+    uint32_t out_samples = this->capacity_;
     const esp_ae_err_t err =
         esp_ae_rate_cvt_process(this->handle_, in, static_cast<uint32_t>(in_count), out, &out_samples);
     return this->check_(scope, err, out_samples, expected_out);
   }
 
   bool process_deintlv(int16_t **in, size_t in_count, int16_t **out, size_t expected_out, const char *scope) {
-    if (!this->ready())
-      return false;
     esp_ae_sample_t in_args[MAX_RATE_CVT_CHANNELS]{};
     esp_ae_sample_t out_args[MAX_RATE_CVT_CHANNELS]{};
     for (uint8_t i = 0; i < this->channels_; i++) {
       in_args[i] = in[i];
       out_args[i] = out[i];
     }
-    uint32_t out_samples = static_cast<uint32_t>(expected_out);
+    uint32_t out_samples = this->capacity_;
     const esp_ae_err_t err = esp_ae_rate_cvt_deintlv_process(this->handle_, in_args, static_cast<uint32_t>(in_count),
                                                              out_args, &out_samples);
     return this->check_(scope, err, out_samples, expected_out);
@@ -255,6 +273,8 @@ class RateCvtHandle {
   }
 
   void close_handle_() {
+    this->input_count_ = 0;
+    this->capacity_ = 0;
     if (this->handle_ != nullptr) {
       esp_ae_rate_cvt_close(this->handle_);
       this->handle_ = nullptr;
@@ -262,6 +282,8 @@ class RateCvtHandle {
   }
 
   uint32_t ratio_{1};
+  size_t input_count_{0};
+  uint32_t capacity_{0};
   uint32_t src_rate_{0};
   uint32_t dest_rate_{0};
   uint8_t channels_{0};
@@ -277,6 +299,8 @@ class AudioEffectsRateConverterImpl {
   ~AudioEffectsRateConverterImpl() {
     if (this->scratch_ != nullptr)
       heap_caps_free(this->scratch_);
+    if (this->output_ != nullptr)
+      heap_caps_free(this->output_);
   }
 
   void init(uint32_t ratio, uint32_t src_rate, uint32_t dest_rate, uint8_t complexity, uint8_t perf_type) {
@@ -299,7 +323,7 @@ class AudioEffectsRateConverterImpl {
       return true;
     if (source_32bit && !ensure_buffer(this->scratch_, this->scratch_cap_, in_count, "RateCvt"))
       return false;
-    return this->rate_cvt_.ready();
+    return this->prepare_output_(in_count, in_count / this->ratio_);
   }
 
   bool process(const int16_t *in, int16_t *out, size_t in_count) {
@@ -308,7 +332,14 @@ class AudioEffectsRateConverterImpl {
       return true;
     }
     const size_t out_count = in_count / this->ratio_;
-    return this->rate_cvt_.process(const_cast<int16_t *>(in), in_count, out, out_count, "mono");
+    if (!this->prepare_output_(in_count, out_count))
+      return false;
+    int16_t *destination = this->rate_cvt_.capacity() > out_count ? this->output_ : out;
+    if (!this->rate_cvt_.process(const_cast<int16_t *>(in), in_count, destination, out_count, "mono"))
+      return false;
+    if (destination != out)
+      memcpy(out, destination, out_count * sizeof(int16_t));
+    return true;
   }
 
   bool process_strided(const int16_t *in, int16_t *out, size_t out_count, size_t stride, size_t offset) {
@@ -339,6 +370,13 @@ class AudioEffectsRateConverterImpl {
   }
 
  private:
+  bool prepare_output_(size_t in_count, size_t out_count) {
+    if (!this->rate_cvt_.prepare(in_count, out_count))
+      return false;
+    const auto capacity = this->rate_cvt_.capacity();
+    return capacity == out_count || ensure_buffer(this->output_, this->output_cap_, capacity, "RateCvtOut");
+  }
+
   uint32_t ratio_{1};
   uint32_t src_rate_{0};
   uint32_t dest_rate_{0};
@@ -346,6 +384,8 @@ class AudioEffectsRateConverterImpl {
   BitCvtHandle bit_cvt_;
   int16_t *scratch_{nullptr};
   size_t scratch_cap_{0};
+  int16_t *output_{nullptr};
+  size_t output_cap_{0};
 };
 #endif
 
@@ -388,8 +428,7 @@ class MultiChannelAudioEffectsRateConverterImpl {
       return true;
     if (!this->ensure_deintlv_buffers_(nch, in_count))
       return false;
-    return this->ensure_output_buffers_(nch, out_count, mic_mono, ref_out, num_mic_ch, mic_secondary) &&
-           this->rate_cvt_.ready();
+    return this->ensure_output_buffers_(in_count, out_count, mic_mono, ref_out, num_mic_ch, mic_secondary);
   }
 
   bool process_multi(const int16_t *in, size_t out_count, size_t stride, const uint8_t *offsets,
@@ -452,14 +491,15 @@ class MultiChannelAudioEffectsRateConverterImpl {
     // Keep the first channel separate until those two outputs are delivered.
     if (mic_interleaved != nullptr && num_mic_ch >= 2) mono_destination = nullptr;
 #endif
-    if (!this->ensure_output_buffers_(this->channels_, out_count, mono_destination, ref_out, num_mic_ch,
+    if (!this->ensure_output_buffers_(in_count, out_count, mono_destination, ref_out, num_mic_ch,
                                       mic_secondary))
       return false;
     // Borrowed destinations are local to this call. Only out_ch_ owns memory
     // and the destructor never sees a pointer owned by the Audio Stack parent.
     int16_t *outputs[MAX_RATE_CVT_CHANNELS]{};
     for (uint8_t c = 0; c < this->channels_; c++) {
-      outputs[c] = c == 0 && mono_destination != nullptr ? mono_destination
+      outputs[c] = this->rate_cvt_.capacity() > out_count ? this->out_ch_[c]
+                   : c == 0 && mono_destination != nullptr ? mono_destination
                    : c == 1 && mic_secondary != nullptr ? mic_secondary
                    : c == num_mic_ch && ref_out != nullptr ? ref_out : this->out_ch_[c];
     }
@@ -541,13 +581,16 @@ class MultiChannelAudioEffectsRateConverterImpl {
     return true;
   }
 
-  bool ensure_output_buffers_(uint8_t channels, size_t out_count, int16_t *mic_mono = nullptr,
+  bool ensure_output_buffers_(size_t in_count, size_t out_count, int16_t *mic_mono = nullptr,
                               int16_t *ref_out = nullptr, uint8_t num_mic_ch = 1,
                               int16_t *mic_secondary = nullptr) {
-    for (uint8_t c = 0; c < channels; c++) {
-      if ((c == 0 && mic_mono != nullptr) || (c == 1 && mic_secondary != nullptr) ||
-          (c == num_mic_ch && ref_out != nullptr)) continue;
-      if (!ensure_buffer(this->out_ch_[c], this->out_cap_[c], out_count, "MCRateCvt"))
+    if (!this->rate_cvt_.prepare(in_count, out_count))
+      return false;
+    const auto capacity = this->rate_cvt_.capacity();
+    for (uint8_t c = 0; c < this->channels_; c++) {
+      if (capacity == out_count && ((c == 0 && mic_mono != nullptr) || (c == 1 && mic_secondary != nullptr) ||
+                                    (c == num_mic_ch && ref_out != nullptr))) continue;
+      if (!ensure_buffer(this->out_ch_[c], this->out_cap_[c], capacity, "MCRateCvt"))
         return false;
     }
     return true;

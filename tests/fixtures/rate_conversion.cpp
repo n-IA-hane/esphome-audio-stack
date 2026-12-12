@@ -44,11 +44,28 @@ using esp_ae_rate_cvt_handle_t=esp_ae_rate_cvt_cfg_t*;
 int esp_ae_rate_cvt_open(esp_ae_rate_cvt_cfg_t*c,esp_ae_rate_cvt_handle_t*h){*h=new esp_ae_rate_cvt_cfg_t(*c);return 0;}
 int esp_ae_rate_cvt_reset(esp_ae_rate_cvt_handle_t){return 0;}
 void esp_ae_rate_cvt_close(esp_ae_rate_cvt_handle_t h){delete h;}
+// Some SDKs require extra output capacity even for exact integer decimation.
+// The count on return is the number of samples produced, not that capacity.
+uint32_t rate_extra=0, rate_queries=0;
+bool rate_query_failure=false, rate_short_frame=false;
+int esp_ae_rate_cvt_get_max_out_sample_num(esp_ae_rate_cvt_handle_t h,uint32_t n,uint32_t*count){
+  ++rate_queries;
+  *count=n/(h->src_rate/h->dest_rate)+rate_extra;
+  return rate_query_failure ? -3 : 0;
+}
 int esp_ae_rate_cvt_process(esp_ae_rate_cvt_handle_t h,void*in,uint32_t n,void*out,uint32_t*count){
-  const auto ratio=h->src_rate/h->dest_rate;assert(*count==n/ratio);
+  const auto ratio=h->src_rate/h->dest_rate;
+  if(rate_extra && *count<=n/ratio)return -3;
+  assert(*count==n/ratio+rate_extra);
+  static_cast<int16_t*>(out)[*count-1]=0;
+  *count=n/ratio-rate_short_frame;
   for(size_t i=0;i<*count;++i)for(size_t c=0;c<h->channel;++c)static_cast<int16_t*>(out)[i*h->channel+c]=static_cast<int16_t*>(in)[i*ratio*h->channel+c];return 0;
 }
 int esp_ae_rate_cvt_deintlv_process(esp_ae_rate_cvt_handle_t h,void**in,uint32_t n,void**out,uint32_t*count){
-  const auto ratio=h->src_rate/h->dest_rate;assert(*count==n/ratio);
+  const auto ratio=h->src_rate/h->dest_rate;
+  if(rate_extra && *count<=n/ratio)return -3;
+  assert(*count==n/ratio+rate_extra);
+  for(size_t c=0;c<h->channel;++c)static_cast<int16_t*>(out[c])[*count-1]=0;
+  *count=n/ratio-rate_short_frame;
   for(size_t i=0;i<*count;++i)for(size_t c=0;c<h->channel;++c)static_cast<int16_t*>(out[c])[i]=static_cast<int16_t*>(in[c])[i*ratio];return 0;
 }
