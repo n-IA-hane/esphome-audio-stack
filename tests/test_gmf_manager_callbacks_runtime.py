@@ -88,7 +88,6 @@ def test_stop_waits_for_borrowed_output_callback_before_reset(tmp_path):
 #include <mutex>
 #include <thread>
 #include <vector>
-#define USE_ESP_AFE_GMF_PATH
 #define ESP_LOGW(...)
 constexpr int ESP_OK=0,ESP_FAIL=-1,ESP_GMF_ERR_OK=0,VAD_SPEECH=1;
 using esp_gmf_err_t=int;

@@ -389,29 +389,22 @@ bool EspAfe::set_aec_enabled_runtime_(bool enabled) {
     }
 
     const uint32_t previous_request = this->aec_enabled_.snapshot();
-    int ret = 0;
-    const char *backend = "unknown";
-#ifdef USE_ESP_AFE_GMF_PATH
-    if (this->afe_manager_ != nullptr) {
-      ret = static_cast<int>(esp_gmf_afe_manager_enable_features(this->afe_manager_, ESP_AFE_FEATURE_AEC, enabled));
-#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) || defined(USE_ESP_AUDIO_STACK_CAPTURE)
-      this->diagnostic_aec_instance_id_ = this->diagnostic_instance_id_;
-      this->diagnostic_aec_requested_ = enabled;
-      this->diagnostic_aec_ret_ = ret;
-#endif
-      backend = "GMF AFE manager";
-    } else
-#endif
-    {
-      ESP_LOGW(TAG, "AFE %s AEC requested without a compiled backend", enabled ? "enable" : "disable");
+    if (this->afe_manager_ == nullptr) {
+      ESP_LOGW(TAG, "AFE %s AEC requested without a manager", enabled ? "enable" : "disable");
       return false;
     }
+    const int ret = static_cast<int>(esp_gmf_afe_manager_enable_features(this->afe_manager_, ESP_AFE_FEATURE_AEC, enabled));
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) || defined(USE_ESP_AUDIO_STACK_CAPTURE)
+    this->diagnostic_aec_instance_id_ = this->diagnostic_instance_id_;
+    this->diagnostic_aec_requested_ = enabled;
+    this->diagnostic_aec_ret_ = ret;
+#endif
     if (ret != static_cast<int>(enabled)) {
       ESP_LOGW(TAG, "AFE %s AEC not acknowledged (ret=%d)", enabled ? "enable" : "disable", ret);
       return false;
     }
 
-    ESP_LOGI(TAG, "AEC %s via %s", enabled ? "enabled" : "disabled", backend);
+    ESP_LOGI(TAG, "AEC %s via GMF AFE manager", enabled ? "enabled" : "disabled");
     uint32_t applied_request;
     if (this->aec_enabled_.publish_if_current(previous_request, enabled, &applied_request)) {
       this->aec_enabled_.acknowledge(applied_request);
@@ -480,24 +473,17 @@ bool EspAfe::set_vad_enabled_runtime_(bool enabled) {
       return false;
     }
 
-    int ret = 0;
-    const char *backend = "unknown";
-#ifdef USE_ESP_AFE_GMF_PATH
-    if (this->afe_manager_ != nullptr) {
-      ret = static_cast<int>(apply_vad_intent(this->afe_manager_, enabled));
-      backend = "GMF AFE manager";
-    } else
-#endif
-    {
-      ESP_LOGW(TAG, "AFE %s VAD requested without a compiled backend", enabled ? "enable" : "disable");
+    if (this->afe_manager_ == nullptr) {
+      ESP_LOGW(TAG, "AFE %s VAD requested without a manager", enabled ? "enable" : "disable");
       return false;
     }
+    const int ret = static_cast<int>(apply_vad_intent(this->afe_manager_, enabled));
     if (ret < 0) {
       ESP_LOGW(TAG, "AFE %s VAD failed (ret=%d)", enabled ? "enable" : "disable", ret);
       return false;
     }
 
-    ESP_LOGI(TAG, "VAD %s via %s", enabled ? "enabled" : "disabled", backend);
+    ESP_LOGI(TAG, "VAD %s via GMF AFE manager", enabled ? "enabled" : "disabled");
     this->vad_enabled_.store(enabled, std::memory_order_relaxed);
     if (!enabled) {
       this->voice_present_.store(false, std::memory_order_relaxed);
@@ -806,7 +792,6 @@ bool EspAfe::enable_agc() {
 bool EspAfe::disable_agc() { return this->set_reinit_flag_(this->agc_enabled_, false, "agc_enabled"); }
 
 bool EspAfe::start_pipeline_() {
-#ifdef USE_ESP_AFE_GMF_PATH
   if (this->afe_manager_ == nullptr) {
     return false;
   }
@@ -835,13 +820,9 @@ bool EspAfe::start_pipeline_() {
   this->afe_pipeline_running_ = true;
   this->afe_pipeline_paused_ = false;
   return true;
-#else
-  return false;
-#endif
 }
 
 bool EspAfe::pause_pipeline_() {
-#ifdef USE_ESP_AFE_GMF_PATH
   if (this->afe_manager_ != nullptr) {
     if (esp_gmf_afe_manager_suspend(this->afe_manager_, true) != ESP_GMF_ERR_OK) {
       return false;
@@ -854,7 +835,6 @@ bool EspAfe::pause_pipeline_() {
       return false;
     }
   }
-#endif
   this->afe_pipeline_running_ = false;
   this->afe_pipeline_paused_ = true;
   return true;
@@ -866,9 +846,7 @@ void EspAfe::stop_pipeline_() {
   }
   this->afe_pipeline_running_ = false;
   this->afe_pipeline_paused_ = false;
-#ifdef USE_ESP_AFE_GMF_PATH
   this->drain_feed_input_ring_();
-#endif
   if (this->fetch_output_ring_) {
     this->fetch_output_ring_->reset();
   }
@@ -929,7 +907,6 @@ bool EspAfe::service_processing_request_() {
   if (!lock) return false;
   const uint32_t latest = this->processing_request_.load(std::memory_order_acquire);
   if ((latest & 1U) == 0 || this->manager_epoch_.load(std::memory_order_acquire) != (latest >> 1)) return true;
-#ifdef USE_ESP_AFE_GMF_PATH
   const uint32_t aec_request = this->aec_enabled_.snapshot();
   const bool aec_requested = AecIntent::enabled(aec_request);
   const int aec_ret = apply_aec_intent(this->afe_manager_, aec_requested);
@@ -945,7 +922,6 @@ bool EspAfe::service_processing_request_() {
     ESP_LOGW(TAG, "AFE acquisition could not apply VAD intent");
     return false;
   }
-#endif
   if (!this->start_pipeline_()) {
     this->processing_active_.store(false, std::memory_order_release);
     return false;
@@ -959,11 +935,9 @@ bool EspAfe::prepare_runtime_() {
   // Resources follow the newly installed manager. afe_stopped_ still describes
   // the previous published instance until the complete rebuild commits.
   this->log_memory_snapshot_("before_afe_prepare_runtime");
-#ifdef USE_ESP_AFE_GMF_PATH
   if (!this->prepare_feed_input_ring_()) {
     return false;
   }
-#endif
   if (!this->prepare_fetch_output_ring_()) {
     return false;
   }
@@ -978,7 +952,6 @@ void EspAfe::release_runtime_buffers_() {
 #endif
   this->fetch_output_ring_.reset();
   this->reset_output_prebuffer_();
-#ifdef USE_ESP_AFE_GMF_PATH
   this->staged_feed_slot_ = nullptr;
   this->staged_input_samples_ = 0;
   this->feed_input_ring_ = nullptr;
@@ -990,7 +963,6 @@ void EspAfe::release_runtime_buffers_() {
     heap_caps_free(this->feed_input_ring_struct_);
     this->feed_input_ring_struct_ = nullptr;
   }
-#endif
 }
 
 EspAfe::~EspAfe() {

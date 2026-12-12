@@ -159,7 +159,7 @@ def test_real_process_assembles_partial_frames_once_and_discards_retired_reserva
 int main(int argc,char**argv){
  EspAfe afe;afe.native_feed_size_=8;afe.afe_channels_=3;afe.physical_mics_=2;
  afe.aec_enabled_=true;afe.processing_request_=1;assert(afe.recreate_instance_(false));
- assert(afe.feed_buf_==nullptr&&afe.feed_chunksize_==8&&afe.process_chunksize_==4);
+ assert(afe.feed_chunksize_==8&&afe.process_chunksize_==4);
  int16_t first[8],second[8],reference[8],interleaved[16],out[4];
  for(int i=0;i<8;i++){first[i]=100+i;second[i]=900-i;reference[i]=50+i;interleaved[2*i]=first[i];interleaved[2*i+1]=second[i];}
  const bool planar=argv[1][0]=='1';const int16_t*planes[]={first,second};

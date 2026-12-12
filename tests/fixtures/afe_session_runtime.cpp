@@ -16,7 +16,6 @@
 #include <thread>
 #include <string>
 #include <vector>
-#define USE_ESP_AFE_GMF_PATH
 #define USE_AUDIO_PROCESSOR
 #ifndef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
 #define CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM 1

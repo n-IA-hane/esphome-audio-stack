@@ -23,7 +23,6 @@ def test_manager_callbacks_are_installed_before_resume_and_detached_before_reset
     harness = r"""
 #include <atomic>
 #include <cassert>
-#define USE_ESP_AFE_GMF_PATH
 #define ESP_LOGW(...)
 using esp_gmf_err_t=int;constexpr int ESP_GMF_ERR_OK=0;
 using Read=int(*)(void*,int,void*,unsigned);using Result=void(*)(void*,void*);

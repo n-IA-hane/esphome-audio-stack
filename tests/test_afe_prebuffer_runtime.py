@@ -17,7 +17,6 @@ def test_prebuffer_remains_measured_in_native_dsp_frames(tmp_path):
 struct Ring {
  size_t bytes=0;
  size_t available()const{return bytes;}
- size_t nosplit_items_waiting()const{return bytes/2048;}
 };
 struct EspAfe {
  Ring ring;
@@ -25,7 +24,7 @@ struct EspAfe {
  size_t output_prebuffer_frames_=1;
  bool output_prebuffer_ready_=false;
  int feed_chunksize_=1024;
- void update(size_t output_bytes,bool gmf_path) {
+ void update(size_t output_bytes) {
 """
     checks = r"""
  }
@@ -33,12 +32,12 @@ struct EspAfe {
 int main(){
  for(size_t slice:{256u,512u,1024u}){
   for(size_t bytes:{0u,1024u,2048u,4094u,4096u}){
-   EspAfe afe;afe.ring.bytes=bytes;afe.update(slice*2,true);
+   EspAfe afe;afe.ring.bytes=bytes;afe.update(slice*2);
    assert(afe.output_prebuffer_ready_==(bytes>=4096));
   }
  }
  EspAfe mono;mono.output_prebuffer_frames_=0;mono.ring.bytes=2048;
- mono.update(512,true);assert(mono.output_prebuffer_ready_);
+ mono.update(512);assert(mono.output_prebuffer_ready_);
 }
 """
     cpp = tmp_path / "prebuffer.cpp"

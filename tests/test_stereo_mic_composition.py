@@ -63,7 +63,8 @@ def test_codec_free_stereo_delivery_composes_with_existing_bus_owner(tmp_path, b
     if backend == 'afe':
         document['external_components'][0]['components'].append('esp_afe')
         document['esp_afe'] = {'id': 'processor', 'mic_num': 2 if mix == 'passthrough' else 1,
-                               'se_enabled': mix == 'passthrough', 'agc_enabled': False}
+                               'se_enabled': mix == 'passthrough', 'agc_enabled': False,
+                               'feed_buf_in_psram': split_bus}
     elif backend == 'raw':
         stack.pop('processor_id')
     if split_bus:
@@ -82,7 +83,9 @@ def test_codec_free_stereo_delivery_composes_with_existing_bus_owner(tmp_path, b
     assert ('#define USE_ESP_AUDIO_STACK_DUAL_BUS' in defines) is split_bus
     assert '#define USE_ESP_AUDIO_STACK_TDM_BUS' not in defines
     assert '#define USE_ESP_AUDIO_STACK_HARDWARE_CODEC' not in defines
-    assert ('#define USE_ESP_AFE_GMF_PATH' in defines) is (backend == 'afe')
+    main = (tmp_path / 'build/src/main.cpp').read_text()
+    assert ('esp_afe::EspAfe' in main) is (backend == 'afe')
+    assert 'set_feed_buf_in_psram(' not in main
 
 
 @pytest.mark.parametrize('filename,dual_bss,tdm', [
@@ -121,4 +124,4 @@ def test_complete_dual_mic_examples_keep_the_selected_processor_channels(
     assert ('#define USE_ESP_AUDIO_STACK_MIC_DOWNMIX' in defines) is not dual_bss
     assert ('#define USE_ESP_AUDIO_STACK_TDM_BUS' in defines) is tdm
     assert ('#define USE_ESP_AUDIO_STACK_STD_DUAL_MIC' in defines) is not tdm
-    assert ('#define USE_ESP_AFE_GMF_PATH' in defines) is dual_bss
+    assert ('esp_afe::EspAfe' in (tmp_path / 'build/src/main.cpp').read_text()) is dual_bss

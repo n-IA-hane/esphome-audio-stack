@@ -226,7 +226,7 @@ esp_afe:
 | `reconfigure_task_priority` | int | `4` | Configuration-worker priority, from 1 to 23. |
 | `reconfigure_task_stack_size` | int | `12288` | Configuration-worker stack size in bytes, from 4096 to 32768. |
 | `reconfigure_task_stack_memory` | string | `auto` | `auto` prefers PSRAM when IDF permits external task stacks, with internal fallback. `internal` requests internal RAM. `psram` requires the PSRAM component and fails worker allocation rather than falling back internally. |
-| `feed_buf_in_psram` | bool | `false` | Retained for fallback scratch placement. GMF profiles assemble every feed block in the input ring and allocate no separate feed scratch buffer. Use `feed_ring_in_psram` for that storage. |
+| `feed_buf_in_psram` | bool | `false` | Accepted for compatibility and ignored. Use `feed_ring_in_psram` for input storage. |
 | `feed_ring_in_psram` | bool | `false` | Place the complete-frame feed bridge ring in PSRAM. Internal is faster; PSRAM may recover internal headroom. |
 | `fetch_ring_in_psram` | bool | `false` | Place the complete-frame output bridge ring in PSRAM. Internal is faster; PSRAM may recover internal headroom. |
 
@@ -234,15 +234,9 @@ The four `reconfigure_task_*` settings apply only to the `afe_reinit`
 configuration worker. It is created on demand and parks between requests.
 Feed/fetch processing tasks retain their own settings and memory policy.
 
-> **Buffer placement guidance**: defaults are tuned for the fastest Core 0
-> audio path. Dual-mic voice profiles usually keep
-> `feed_buf_in_psram`, `feed_ring_in_psram` and `fetch_ring_in_psram` false
-> when the board has enough contiguous internal/DMA heap. This avoids PSRAM
-> traffic on the hot AFE bridge path. Each flag remains independent for
-> board-specific tuning: enabling it recovers that buffer's internal allocation
-> at the cost of PSRAM reads/writes. GMF profiles with matching
-> process/feed frame sizes omit the feed buffer, reducing both memory and PSRAM
-> traffic for that path.
+The feed and fetch rings default to internal RAM. Set either placement
+option to `true` to trade internal headroom for PSRAM traffic. The input
+ring holds partial frames across calls until a complete DSP frame is ready.
 
 > **Defaults are designed so that a minimal config already enables AEC + NS + AGC.** You only need to declare options that differ from the defaults. In particular:
 > - `aec_enabled`, `ns_enabled`, `agc_enabled` are **true** by default. Only set them if you want to **disable** a feature.

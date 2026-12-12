@@ -171,7 +171,6 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
     return false;
   }
 
-#ifdef USE_ESP_AFE_GMF_PATH
   esp_gmf_afe_manager_cfg_t manager_cfg{};
   manager_cfg.afe_cfg = cfg;
   manager_cfg.feed_task_setting.prio = this->feed_task_priority_;
@@ -229,67 +228,27 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
   // Use official API for feed channel count instead of config struct (more
   // robust if esp-sr changes internal channel mapping in future versions).
   int total_channels = static_cast<int>(total_channels_u8);
-  // GMF owns the staging reservation even when transport and DSP sizes differ.
-  // The fallback buffer is retained only for a non-GMF backend.
-#ifdef USE_ESP_AFE_GMF_PATH
-  constexpr bool needs_feed_staging = false;
-#else
-  const bool needs_feed_staging = process_chunksize != feed_chunksize;
-#endif
-  int16_t *feed_buf = nullptr;
-  if (needs_feed_staging) {
-    const size_t feed_bytes = static_cast<size_t>(feed_chunksize) * total_channels * sizeof(int16_t);
-    const uint32_t feed_buf_caps =
-        this->feed_buf_in_psram_ ? (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    feed_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, feed_bytes, feed_buf_caps));
-    if (feed_buf == nullptr && this->feed_buf_in_psram_) {
-      ESP_LOGW(TAG,
-               "staged feed_buf (%u bytes) fell back to internal RAM (PSRAM "
-               "full/unavailable)",
-               static_cast<unsigned>(feed_bytes));
-      feed_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, feed_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    }
-    if (feed_buf == nullptr) {
-      ESP_LOGE(TAG, "Failed to allocate staged feed buffer (%u bytes)", static_cast<unsigned>(feed_bytes));
-      esp_gmf_afe_manager_destroy(manager);
-      afe_config_free(cfg);
-      return false;
-    }
-  }
-
   instance->manager = manager;
   instance->config = cfg;
-  instance->feed_buf = feed_buf;
   instance->feed_chunksize = feed_chunksize;
   instance->fetch_chunksize = fetch_chunksize;
   instance->process_chunksize = process_chunksize;
   instance->total_channels = total_channels;
 
   return true;
-#else
-  ESP_LOGE(TAG, "Dual-mic GMF AFE path was not compiled in");
-  afe_config_free(cfg);
-  return false;
-#endif
 }
 
 void EspAfe::destroy_instance_(AfeInstance *instance) {
   if (instance == nullptr) {
     return;
   }
-#ifdef USE_ESP_AFE_GMF_PATH
   if (instance->manager != nullptr) {
     esp_gmf_afe_manager_destroy(instance->manager);
     instance->manager = nullptr;
   }
-#endif
   if (instance->config != nullptr) {
     afe_config_free(instance->config);
     instance->config = nullptr;
-  }
-  if (instance->feed_buf != nullptr) {
-    heap_caps_free(instance->feed_buf);
-    instance->feed_buf = nullptr;
   }
   instance->feed_chunksize = 0;
   instance->fetch_chunksize = 0;
@@ -306,11 +265,8 @@ bool EspAfe::install_instance_(AfeInstance *instance) {
   this->last_fetch_raw_data_channels_.store(-1, std::memory_order_relaxed);
   this->last_fetch_data_size_.store(-1, std::memory_order_relaxed);
 #endif
-#ifdef USE_ESP_AFE_GMF_PATH
   this->afe_manager_ = instance->manager;
-#endif
   this->afe_config_ = instance->config;
-  this->feed_buf_ = instance->feed_buf;
   this->feed_chunksize_ = instance->feed_chunksize;
   this->fetch_chunksize_ = instance->fetch_chunksize;
   this->process_chunksize_ = instance->process_chunksize;
@@ -318,11 +274,8 @@ bool EspAfe::install_instance_(AfeInstance *instance) {
   this->staged_input_samples_ = 0;
   this->reset_output_prebuffer_();
 
-#ifdef USE_ESP_AFE_GMF_PATH
   instance->manager = nullptr;
-#endif
   instance->config = nullptr;
-  instance->feed_buf = nullptr;
   instance->feed_chunksize = 0;
   instance->fetch_chunksize = 0;
   instance->process_chunksize = 0;
@@ -330,22 +283,16 @@ bool EspAfe::install_instance_(AfeInstance *instance) {
 
   auto cleanup_failed_install = [this]() -> bool {
     AfeInstance failed;
-#ifdef USE_ESP_AFE_GMF_PATH
     failed.manager = this->afe_manager_;
-#endif
     failed.config = this->afe_config_;
-    failed.feed_buf = this->feed_buf_;
     failed.feed_chunksize = this->feed_chunksize_;
     failed.fetch_chunksize = this->fetch_chunksize_;
     failed.process_chunksize = this->process_chunksize_;
     failed.total_channels = this->total_channels_;
-#ifdef USE_ESP_AFE_GMF_PATH
     this->afe_manager_ = nullptr;
-#endif
     this->afe_config_ = nullptr;
     this->afe_pipeline_running_ = false;
     this->afe_pipeline_paused_ = false;
-    this->feed_buf_ = nullptr;
     this->feed_chunksize_ = 0;
     this->fetch_chunksize_ = 0;
     this->process_chunksize_ = 0;
@@ -364,7 +311,6 @@ bool EspAfe::install_instance_(AfeInstance *instance) {
   }
 #endif
 
-#ifdef USE_ESP_AFE_GMF_PATH
   const uint32_t aec_request = this->aec_enabled_.snapshot();
   const bool aec_requested = AecIntent::enabled(aec_request);
   const int aec_ret = esp_gmf_afe_manager_enable_features(this->afe_manager_, ESP_AFE_FEATURE_AEC, aec_requested);
@@ -400,10 +346,6 @@ bool EspAfe::install_instance_(AfeInstance *instance) {
   }
 
   return true;
-#else
-  ESP_LOGE(TAG, "No usable AFE backend was compiled for this instance");
-  return cleanup_failed_install();
-#endif
 }
 
 EspAfe::AfeInstance EspAfe::detach_instance_() {
@@ -415,23 +357,17 @@ EspAfe::AfeInstance EspAfe::detach_instance_() {
   this->instance_ready_.store(false, std::memory_order_release);
 
   AfeInstance instance;
-#ifdef USE_ESP_AFE_GMF_PATH
   instance.manager = this->afe_manager_;
-#endif
   instance.config = this->afe_config_;
-  instance.feed_buf = this->feed_buf_;
   instance.feed_chunksize = this->feed_chunksize_;
   instance.fetch_chunksize = this->fetch_chunksize_;
   instance.process_chunksize = this->process_chunksize_;
   instance.total_channels = this->total_channels_;
 
-#ifdef USE_ESP_AFE_GMF_PATH
   this->afe_manager_ = nullptr;
-#endif
   this->afe_config_ = nullptr;
   this->afe_pipeline_running_ = false;
   this->afe_pipeline_paused_ = false;
-  this->feed_buf_ = nullptr;
   this->feed_chunksize_ = 0;
   this->fetch_chunksize_ = 0;
   this->process_chunksize_ = 0;

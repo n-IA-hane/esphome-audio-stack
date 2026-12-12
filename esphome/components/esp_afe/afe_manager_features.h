@@ -2,7 +2,7 @@
 
 #include "esp_afe.h"
 
-#if defined(USE_ESP32) && defined(USE_ESP_AFE_GMF_PATH) && !defined(CLANG_TIDY)
+#if defined(USE_ESP32) && !defined(CLANG_TIDY)
 namespace esphome::esp_afe {
 
 // Keep an unchanged live AEC out of the vendor enable/disable callbacks.

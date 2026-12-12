@@ -221,7 +221,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             # Buffer placement knobs. Default false = internal RAM (fastest on
             # Core 0); set true to free internal at the cost of PSRAM traffic.
-            #   feed_buf_in_psram   : direct/split-frame scratch only; 1:1 GMF feeds write into the ring slot
+            #   feed_buf_in_psram   : accepted for compatibility. The feed ring owns all staging.
             #   feed_ring_in_psram  : ~12 KB staging ring written every frame (~20 us/frame)
             #   fetch_ring_in_psram : ~4 KB output ring read every frame (~6.8 us/frame)
             cv.Optional(CONF_FEED_BUF_IN_PSRAM, default=False): cv.boolean,
@@ -310,7 +310,6 @@ async def to_code(config):
     if config[CONF_RECONFIGURE_TASK_STACK_MEMORY] == 2:
         psram.request_external_task_stack()
     cg.add(var.set_input_format_override(config[CONF_INPUT_FORMAT]))
-    cg.add(var.set_feed_buf_in_psram(config[CONF_FEED_BUF_IN_PSRAM]))
     cg.add(var.set_feed_ring_in_psram(config[CONF_FEED_RING_IN_PSRAM]))
     cg.add(var.set_fetch_ring_in_psram(config[CONF_FETCH_RING_IN_PSRAM]))
     cg.add(var.set_output_prebuffer_frames(config[CONF_OUTPUT_PREBUFFER_FRAMES]))
@@ -319,8 +318,6 @@ async def to_code(config):
     if config[CONF_POST_AFE_AGC_SUPPORT]:
         cg.add_define("USE_ESP_AFE_POST_AGC")
 
-
-    cg.add_define("USE_ESP_AFE_GMF_PATH")
     if source := config.get(CONF_GMF_SOURCE):
         add_idf_component(name="espressif/gmf_ai_audio", path=source)
     else:

@@ -11,7 +11,6 @@
 #include "AUDIO_UTILS_HEADER"
 #include "AEC_INTENT_HEADER"
 using AecIntent=esphome::esp_afe::AecIntent;
-#define USE_ESP_AFE_GMF_PATH
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)
@@ -20,6 +19,7 @@ using AecIntent=esphome::esp_afe::AecIntent;
 using TickType_t=uint32_t;using esp_gmf_err_io_t=int;
 constexpr int pdTRUE=1,ESP_GMF_IO_OK=0,ESP_GMF_IO_FAIL=-1,ESP_GMF_IO_ABORT=-2,ESP_GMF_IO_TIMEOUT=-3;
 constexpr bool ESP_AFE_TIMING_TELEMETRY=false;
+constexpr bool ESP_AFE_DIAGNOSTIC_COUNTERS=true;
 constexpr unsigned CONFIG_MUTEX_TIMEOUT=250,DRAIN_WAIT_TIMEOUT=50,REINIT_STAGE_WARN_US=50000;
 constexpr unsigned MALLOC_CAP_SPIRAM=1,MALLOC_CAP_INTERNAL=2,MALLOC_CAP_8BIT=4;
 constexpr unsigned RINGBUFFER_ITEM_HEADER_BYTES=8,BRIDGE_RING_FRAMES=3,RINGBUF_TYPE_NOSPLIT=1;
@@ -34,7 +34,6 @@ void heap_caps_free(void*p){if(p){--live_allocations;std::free(p);}}
 struct Ring {
  alignas(16) uint8_t data[128];size_t bytes=0,pending=0;void reset(){bytes=0;}
  size_t available()const{return bytes;}
- size_t nosplit_items_waiting()const{return bytes?1:0;}
  size_t read(uint8_t*p,size_t n,unsigned){n=std::min(n,bytes);std::memcpy(p,data,n);std::memmove(data,data+n,bytes-n);bytes-=n;return n;}
  size_t write_without_replacement(const void*p,size_t n,unsigned,bool){assert(bytes+n<=sizeof(data));std::memcpy(data+bytes,p,n);bytes+=n;return n;}
 };
@@ -55,8 +54,6 @@ using esphome::esp_audio_stack::compute_rms_dbfs_i16;
 struct ScopedLock {ScopedLock(void*,unsigned){}explicit operator bool()const{return true;}};
 std::unique_ptr<Ring>create_internal(size_t,const char*){return failure=="fetch"?nullptr:std::make_unique<Ring>();}
 std::unique_ptr<Ring>create_prefer_psram(size_t n,const char*s){return create_internal(n,s);}
-std::unique_ptr<Ring>create_nosplit_internal(size_t n,const char*s){return create_internal(n,s);}
-std::unique_ptr<Ring>create_nosplit_prefer_psram(size_t n,const char*s){return create_internal(n,s);}
 }
 void*xSemaphoreCreateMutex(){return reinterpret_cast<void*>(1);}
 int64_t esp_timer_get_time(){static int64_t now=0;return ++now;}
@@ -85,10 +82,10 @@ struct esp_gmf_payload_t{void*buf;size_t buf_length,valid_size;};
 void silence_frame(int16_t*out,int n){if(out&&n>0)std::memset(out,0,n*sizeof(int16_t));}
 struct EspAfe {
  struct AfeInstance {
-  Manager*manager=nullptr;afe_config_t*config=nullptr;int16_t*feed_buf=nullptr;
+  Manager*manager=nullptr;afe_config_t*config=nullptr;
   int feed_chunksize=0,fetch_chunksize=0,process_chunksize=0,total_channels=0;
  };
- Manager*afe_manager_=nullptr;afe_config_t*afe_config_=nullptr;int16_t*feed_buf_=nullptr,*staged_feed_slot_=nullptr;
+ Manager*afe_manager_=nullptr;afe_config_t*afe_config_=nullptr;int16_t*staged_feed_slot_=nullptr;
  int feed_chunksize_=0,fetch_chunksize_=0,process_chunksize_=0,total_channels_=0,staged_input_samples_=0;
  bool afe_pipeline_running_=false,afe_pipeline_paused_=false,feed_ring_in_psram_=false,fetch_ring_in_psram_=false;
  uint8_t*feed_input_ring_storage_=nullptr;StaticRingbuffer_t*feed_input_ring_struct_=nullptr;
@@ -135,7 +132,7 @@ struct EspAfe {
  void feed_frame(const int16_t*in_mic){
   const int qs=process_chunksize_,fs=feed_chunksize_,transport_mic_channels=1;
   const int16_t*in_ref=nullptr,*in_secondary=nullptr;const int primary_stride=1;
-  const bool gmf_path=feed_input_ring_!=nullptr;int offset=staged_input_samples_;
+  int offset=staged_input_samples_;
   // STAGING
  }
  void pump_frame(){

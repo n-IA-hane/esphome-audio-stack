@@ -91,10 +91,10 @@ Configuration variables:
   ``internal``, or ``psram``. Auto uses external memory when the SDK permits it,
   with an internal fallback. An explicit PSRAM request requires configured
   PSRAM and fails if that memory cannot be allocated.
-- **feed_buf_in_psram**, **feed_ring_in_psram**, **fetch_ring_in_psram**
-  (*Optional*, boolean): Wrapper scratch/bridge placement controls. GMF staging
-  uses ``feed_ring_in_psram``; ``feed_buf_in_psram`` is retained for fallback
-  compatibility and does not allocate a separate GMF scratch buffer.
+- **feed_ring_in_psram**, **fetch_ring_in_psram** (*Optional*, boolean):
+  Place the input or output ring in PSRAM. Both default to internal RAM.
+- **feed_buf_in_psram** (*Optional*, boolean): Accepted for compatibility
+  and ignored. The input ring holds partial and complete feed blocks.
 - **output_prebuffer_frames** (*Optional*, int): Keep ``0`` to preserve the
   zero-reserve bridge. Values ``1`` or ``2`` add fixed processed-audio latency
   on the asynchronous dual-mic GMF path so bounded scheduler jitter does not

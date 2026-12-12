@@ -99,11 +99,7 @@ bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out
   };
 
   int fs = this->feed_chunksize_;
-  bool gmf_path = false;
-#ifdef USE_ESP_AFE_GMF_PATH
-  gmf_path = this->feed_input_ring_ != nullptr;
-#endif
-  if (qs <= 0 || os <= 0 || fs <= 0 || (!gmf_path && this->feed_buf_ == nullptr)) {
+  if (qs <= 0 || os <= 0 || fs <= 0 || this->feed_input_ring_ == nullptr) {
     silence_frame(out, os);
     this->clear_process_busy_();
     finish_process_timing();
@@ -116,9 +112,7 @@ bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out
     ESP_LOGW(TAG, "Invalid AFE staging offset %d for feed size %d", offset, fs);
     offset = 0;
   }
-  // Drop any partial frame staged with a different channel count: mixing
-  // two layouts in feed_buf_ would feed the AFE garbage if a caller changes
-  // the transport channel layout without recreating the instance first.
+  // Discard a partial frame if the transport channel layout changes.
   if (this->last_process_mic_channels_ != 0 && this->last_process_mic_channels_ != transport_mic_channels &&
       offset > 0) {
     ESP_LOGD(TAG, "process(): mic_channels_in changed %d -> %d, resetting staged input",
@@ -152,68 +146,29 @@ bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out
     const int16_t *mic_chunk = in_mic + source_offset * primary_stride;
     const int16_t *ref_chunk = in_ref == nullptr ? nullptr : in_ref + source_offset;
     const int16_t *secondary_chunk = in_secondary == nullptr ? nullptr : in_secondary + source_offset;
-#ifdef USE_ESP_AFE_GMF_PATH
-    void *gmf_slot = this->staged_feed_slot_;
-#endif
-    bool staged = true;
-#ifdef USE_ESP_AFE_GMF_PATH
-    if (gmf_path) {
-      if (gmf_slot == nullptr) {
-        gmf_slot = this->acquire_gmf_feed_slot_(feed_bytes, 0);
-        this->staged_feed_slot_ = static_cast<int16_t *>(gmf_slot);
-      }
-      if (gmf_slot == nullptr) {
-        diag_add(this->input_ring_drop_);
-        staged = false;
-      } else {
-        stage_afe_input_frame(static_cast<int16_t *>(gmf_slot) + offset * tc, mic_chunk, ref_chunk, stage_samples,
-                              transport_mic_channels, this->afe_config_->pcm_config, secondary_chunk);
-        offset += stage_samples;
-      }
-    } else
-#endif
-        if (this->feed_buf_ != nullptr) {
-      int16_t *dst = this->feed_buf_ + offset * tc;
-      stage_afe_input_frame(dst, mic_chunk, ref_chunk, stage_samples, transport_mic_channels,
-                            this->afe_config_->pcm_config, secondary_chunk);
-      offset += stage_samples;
-    } else {
-      diag_add(this->input_ring_drop_);
-      staged = false;
+    // Keep the reservation across transport slices until the native frame is complete.
+    if (this->staged_feed_slot_ == nullptr) {
+      this->staged_feed_slot_ = static_cast<int16_t *>(this->acquire_gmf_feed_slot_(feed_bytes, 0));
     }
-
-    if (staged && offset == fs) {
+    if (this->staged_feed_slot_ == nullptr) {
+      diag_add(this->input_ring_drop_);
+      source_offset += stage_samples;
+      continue;
+    }
+    stage_afe_input_frame(this->staged_feed_slot_ + offset * tc, mic_chunk, ref_chunk, stage_samples,
+                          transport_mic_channels, this->afe_config_->pcm_config, secondary_chunk);
+    offset += stage_samples;
+    if (offset == fs) {
       if (this->warmup_remaining_ > 0) {
         this->warmup_remaining_--;
       }
-#ifdef USE_ESP_AFE_GMF_PATH
-      {
-        // Enqueue the full frame into the NOSPLIT ring. WS3-style GMF input uses
-        // a direct ring slot, so the I2S task avoids staging and xRingbufferSend
-        // copying. Fallback keeps partial-frame topologies on the old staging
-        // path.
-        if (gmf_slot != nullptr) {
-          if (!this->commit_gmf_feed_slot_(gmf_slot)) {
-            diag_add(this->input_ring_drop_);
-          } else {
-            this->staged_feed_slot_ = nullptr;
-            uint32_t queued = diag_increment_and_get(this->feed_queue_frames_);
-            update_peak_atomic(this->feed_queue_peak_, queued);
-          }
-        } else if (this->feed_input_ring_ != nullptr && this->feed_buf_ != nullptr) {
-          if (!xRingbufferSend(this->feed_input_ring_, this->feed_buf_, feed_bytes, 0)) {
-            diag_add(this->input_ring_drop_);
-          } else {
-            uint32_t queued = diag_increment_and_get(this->feed_queue_frames_);
-            update_peak_atomic(this->feed_queue_peak_, queued);
-          }
-        }
+      if (!this->commit_gmf_feed_slot_(this->staged_feed_slot_)) {
+        diag_add(this->input_ring_drop_);
+      } else {
+        this->staged_feed_slot_ = nullptr;
+        uint32_t queued = diag_increment_and_get(this->feed_queue_frames_);
+        update_peak_atomic(this->feed_queue_peak_, queued);
       }
-#else
-      {
-        diag_add(this->feed_rejected_);
-      }
-#endif
       offset = 0;
     }
     source_offset += stage_samples;
@@ -232,15 +187,14 @@ bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out
       // Preserve the native DSP prebuffer duration when transport slices are
       // smaller. The same output FIFO serves both frame sizes.
       const size_t native_frame_bytes = std::max(output_bytes, static_cast<size_t>(this->feed_chunksize_) * sizeof(int16_t));
-      const size_t queued_frames = gmf_path ? this->fetch_output_ring_->available() / native_frame_bytes
-                                            : this->fetch_output_ring_->nosplit_items_waiting();
+      const size_t queued_frames = this->fetch_output_ring_->available() / native_frame_bytes;
       this->output_prebuffer_ready_ = queued_frames >= required_frames;
     }
   }
   // Only this consumer removes bytes. Manager results and consumer frames can
   // have different sizes; leave bytes queued until a complete frame is ready.
   if (this->fetch_output_ring_ && this->output_prebuffer_ready_ &&
-      (!gmf_path || this->fetch_output_ring_->available() >= output_bytes)) {
+      this->fetch_output_ring_->available() >= output_bytes) {
     size_t got = this->fetch_output_ring_->read(reinterpret_cast<uint8_t *>(out), output_bytes, 0);
     if (got == output_bytes) {
 #ifdef USE_ESP_AFE_POST_AGC
@@ -274,7 +228,6 @@ bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out
   return processed;
 }
 
-#ifdef USE_ESP_AFE_GMF_PATH
 int32_t EspAfe::manager_read_cb_(void *buffer, int bytes, void *ctx, uint32_t ticks) {
   auto *self = static_cast<EspAfe *>(ctx);
   if (self == nullptr || buffer == nullptr || bytes <= 0) {
@@ -408,13 +361,17 @@ esp_gmf_err_io_t EspAfe::gmf_output_release_(esp_gmf_payload_t *load, int wait_t
 
   // Native AFE output blocks need not match the consumer frame size. Preserve
   // every sample in the single bridge; process() consumes complete frames.
-
-  const size_t pending_bytes = this->fetch_output_ring_->available() % frame_bytes;
+  size_t pending_bytes = 0;
+  if constexpr (ESP_AFE_DIAGNOSTIC_COUNTERS) {
+    pending_bytes = this->fetch_output_ring_->available() % frame_bytes;
+  }
   const size_t wrote = this->fetch_output_ring_->write_without_replacement(load->buf, load->valid_size, 0, false);
   if (wrote != load->valid_size) {
     diag_add(this->output_ring_drop_);
   } else {
-    diag_add(this->fetch_ok_, (pending_bytes + wrote) / frame_bytes);
+    if constexpr (ESP_AFE_DIAGNOSTIC_COUNTERS) {
+      diag_add(this->fetch_ok_, (pending_bytes + wrote) / frame_bytes);
+    }
     const uint32_t queued = this->fetch_output_ring_->available() / frame_bytes;
     this->fetch_queue_frames_.store(queued, std::memory_order_relaxed);
     update_peak_atomic(this->fetch_queue_peak_, queued);
@@ -422,8 +379,6 @@ esp_gmf_err_io_t EspAfe::gmf_output_release_(esp_gmf_payload_t *load, int wait_t
   this->update_fetch_ring_free_pct_();
   return ESP_GMF_IO_OK;
 }
-
-#endif
 
 void EspAfe::update_fetch_ring_free_pct_() {
   if constexpr (ESP_AFE_DIAGNOSTIC_COUNTERS) {
@@ -441,7 +396,6 @@ void EspAfe::update_fetch_ring_free_pct_() {
   }
 }
 
-#ifdef USE_ESP_AFE_GMF_PATH
 void EspAfe::flush_pipeline_before_stop_() {
   if (this->feed_input_ring_ == nullptr || this->feed_chunksize_ <= 0 || this->total_channels_ <= 0) {
     return;
@@ -524,9 +478,7 @@ bool EspAfe::prepare_feed_input_ring_() {
   }
   return true;
 }
-#endif
 
-#ifdef USE_ESP_AFE_GMF_PATH
 void EspAfe::drain_feed_input_ring_() {
   if (this->feed_input_ring_ == nullptr) {
     this->feed_queue_frames_.store(0, std::memory_order_relaxed);
@@ -556,36 +508,20 @@ void EspAfe::drain_feed_input_ring_() {
     ESP_LOGD(TAG, "Dropped %u stale AFE feed frame(s) while stopping", (unsigned) dropped);
   }
 }
-#endif
 
 bool EspAfe::prepare_fetch_output_ring_() {
-  bool has_instance = false;
-#ifdef USE_ESP_AFE_GMF_PATH
-  has_instance = has_instance || this->afe_manager_ != nullptr;
-#endif
-  if (!has_instance || this->fetch_chunksize_ <= 0) {
+  if (this->afe_manager_ == nullptr || this->fetch_chunksize_ <= 0) {
     return false;
   }
 
   if (!this->fetch_output_ring_) {
     const size_t frame_bytes = static_cast<size_t>(std::max(this->feed_chunksize_, this->fetch_chunksize_)) * sizeof(int16_t);
     const size_t ring_bytes = (frame_bytes + RINGBUFFER_ITEM_HEADER_BYTES) * BRIDGE_RING_FRAMES;
-#ifdef USE_ESP_AFE_GMF_PATH
-    if (this->afe_manager_ != nullptr) {
-      // GMF payload boundaries are independent of the consumer frame size.
-      this->fetch_output_ring_ =
-          this->fetch_ring_in_psram_
-              ? esp_audio_stack::create_prefer_psram(ring_bytes, "esp_afe.fetch_output_ring")
-              : esp_audio_stack::create_internal(ring_bytes, "esp_afe.fetch_output_ring");
-    } else
-#endif
-    {
-      // The direct AFE fetch API returns complete frames.
-      this->fetch_output_ring_ =
-          this->fetch_ring_in_psram_
-              ? esp_audio_stack::create_nosplit_prefer_psram(ring_bytes, "esp_afe.fetch_output_ring")
-              : esp_audio_stack::create_nosplit_internal(ring_bytes, "esp_afe.fetch_output_ring");
-    }
+    // GMF payload boundaries are independent of the consumer frame size.
+    this->fetch_output_ring_ =
+        this->fetch_ring_in_psram_
+            ? esp_audio_stack::create_prefer_psram(ring_bytes, "esp_afe.fetch_output_ring")
+            : esp_audio_stack::create_internal(ring_bytes, "esp_afe.fetch_output_ring");
     if (!this->fetch_output_ring_) {
       ESP_LOGE(TAG, "Failed to allocate AFE fetch output ring buffer");
       return false;

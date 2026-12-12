@@ -16,7 +16,6 @@ def test_vad_control_preserves_state_on_failure(tmp_path):
     harness = r"""
 #include <atomic>
 #include <cassert>
-#define USE_ESP_AFE_GMF_PATH
 #define ESP_LOGI(...)
 #define ESP_LOGW(...)
 constexpr int CONFIG_MUTEX_TIMEOUT=10,ESP_AFE_FEATURE_VAD=1,ESP_GMF_ERR_OK=0,ESP_GMF_ERR_FAIL=-2;

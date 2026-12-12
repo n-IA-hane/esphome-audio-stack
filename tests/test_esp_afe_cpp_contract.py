@@ -30,18 +30,12 @@ def test_gmf_dual_mic_feed_uses_direct_ring_slots() -> None:
     assert "acquire_gmf_feed_slot_" in header
     assert "commit_gmf_feed_slot_" in header
 
-    gmf_start = cpp.index("constexpr bool needs_feed_staging = false;")
-    gmf_end = cpp.index("instance->feed_buf = feed_buf;", gmf_start)
-    gmf_build = cpp[gmf_start:gmf_end]
-    assert "constexpr bool needs_feed_staging = false;" in gmf_build
-    assert "if (needs_feed_staging)" in gmf_build
-    assert "Failed to allocate staged feed buffer" in gmf_build
-
-    process = cpp[cpp.index("bool EspAfe::process(") :]
-    assert "void *gmf_slot = this->staged_feed_slot_;" in process
-    assert "this->staged_feed_slot_ = static_cast<int16_t *>(gmf_slot);" in process
+    assert "feed_buf" not in cpp + header
+    assert "needs_feed_staging" not in cpp
+    process = method(read("afe_stream.cpp"), "bool EspAfe::process_(")
     assert "staged_feed_slot_{nullptr}" in header
-    assert "stage_afe_input_frame(static_cast<int16_t *>(gmf_slot)" in process
+    assert "stage_afe_input_frame(this->staged_feed_slot_ + offset * tc" in process
+    assert "commit_gmf_feed_slot_(this->staged_feed_slot_)" in process
 
 
 def test_gmf_output_bridge_preserves_frame_boundaries_and_optional_reserve() -> None:
@@ -68,8 +62,7 @@ def test_gmf_output_bridge_preserves_frame_boundaries_and_optional_reserve() -> 
     assert "static_cast<size_t>(this->output_prebuffer_frames_) + 1U" in process
     assert "this->fetch_output_ring_->read(reinterpret_cast<uint8_t *>(out), output_bytes, 0)" in process
 
-    output_start = cpp.index("esp_gmf_err_io_t EspAfe::gmf_output_release_(")
-    output = cpp[output_start : cpp.index("\n#endif", output_start)]
+    output = method(cpp, "esp_gmf_err_io_t EspAfe::gmf_output_release_(")
     assert "write_without_replacement(load->buf, load->valid_size, 0, false)" in output
     assert "output size is not frame-aligned" not in output
     assert "size_t nosplit_items_waiting() const;" in ring
@@ -96,8 +89,7 @@ def test_dual_mic_agc_runs_after_complete_gmf_frame_assembly() -> None:
     agc = process.index("process_post_afe_agc_frame_", complete)
     assert read_pos < complete < agc
 
-    output_start = cpp.index("esp_gmf_err_io_t EspAfe::gmf_output_release_(")
-    output = cpp[output_start : cpp.index("\n#endif", output_start)]
+    output = method(cpp, "esp_gmf_err_io_t EspAfe::gmf_output_release_(")
     assert "process_post_afe_agc_frame_" not in output
     assert "write_without_replacement(load->buf, load->valid_size" in output
 

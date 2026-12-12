@@ -14,7 +14,6 @@ def test_aec_toggle_preserves_live_instance_and_rejects_control_failure(tmp_path
     harness = r"""
 #include <atomic>
 #include <cassert>
-#define USE_ESP_AFE_GMF_PATH
 #define ESP_LOGW(...)
 #define ESP_LOGI(...)
 constexpr int CONFIG_MUTEX_TIMEOUT=1, ESP_AFE_FEATURE_AEC=2;

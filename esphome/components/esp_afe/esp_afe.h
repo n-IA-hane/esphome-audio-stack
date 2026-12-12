@@ -52,10 +52,8 @@ static constexpr int VAD_MODE_3 = 3;
 #include <esp_afe_config.h>
 #include <esp_afe_sr_iface.h>
 #include <esp_afe_sr_models.h>
-#ifdef USE_ESP_AFE_GMF_PATH
 #include <esp_gmf_afe_manager.h>
 #include <esp_gmf_payload.h>
-#endif
 #endif
 #include <freertos/queue.h>
 #include <freertos/ringbuf.h>
@@ -171,7 +169,6 @@ class EspAfe final : public Component, public AudioProcessor {
   void set_reconfigure_task_stack_size(uint32_t bytes) { this->reconfigure_task_stack_size_ = bytes; }
   void set_reconfigure_task_stack_memory(uint8_t memory) { this->reconfigure_task_stack_memory_ = memory; }
   void set_input_format_override(const char *fmt);
-  void set_feed_buf_in_psram(bool psram) { this->feed_buf_in_psram_ = psram; }
   void set_feed_ring_in_psram(bool psram) { this->feed_ring_in_psram_ = psram; }
   void set_fetch_ring_in_psram(bool psram) { this->fetch_ring_in_psram_ = psram; }
   void set_output_prebuffer_frames(int frames) {
@@ -239,11 +236,8 @@ class EspAfe final : public Component, public AudioProcessor {
   int afe_mic_channels_() const;
 
   struct AfeInstance {
-#ifdef USE_ESP_AFE_GMF_PATH
     esp_gmf_afe_manager_handle_t manager{nullptr};
-#endif
     afe_config_t *config{nullptr};
-    int16_t *feed_buf{nullptr};
     int feed_chunksize{0};
     int fetch_chunksize{0};
     int process_chunksize{0};
@@ -282,9 +276,7 @@ class EspAfe final : public Component, public AudioProcessor {
   bool process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out, uint8_t mic_channels_in,
                 const int16_t *in_secondary);
   bool prepare_fetch_output_ring_();
-#ifdef USE_ESP_AFE_GMF_PATH
   bool prepare_feed_input_ring_();
-#endif
   void release_runtime_buffers_();
   void log_memory_snapshot_(const char *label) const;
   void destroy_instance_(AfeInstance *instance);
@@ -303,9 +295,7 @@ class EspAfe final : public Component, public AudioProcessor {
 
   // GMF AFE manager and config. The config must outlive the manager because
   // esp-sr stores pointers into it.
-#ifdef USE_ESP_AFE_GMF_PATH
   esp_gmf_afe_manager_handle_t afe_manager_{nullptr};
-#endif
   afe_config_t *afe_config_{nullptr};
 #ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
   esp_audio_stack::ESPAudioStack *raw_capture_parent_{nullptr};
@@ -324,17 +314,12 @@ class EspAfe final : public Component, public AudioProcessor {
   bool afe_pipeline_running_{false};
   bool afe_pipeline_paused_{false};
 
-  // Feed buffer: interleaved [mic, ref, ...], [mic1, mic2, ref, ...] or
-  // [mic1, mic2, N, ref, ...] depending on esp-sr input_format.
-  int16_t *feed_buf_{nullptr};
   int feed_chunksize_{0};     // per-channel samples expected by feed()
   int fetch_chunksize_{0};    // mono output samples returned by fetch()
   int process_chunksize_{0};  // external process() input chunk size
   int total_channels_{2};
   int staged_input_samples_{0};
-#ifdef USE_ESP_AFE_GMF_PATH
   int16_t *staged_feed_slot_{nullptr};  // acquired ring item, never borrowed vendor memory
-#endif
   uint8_t output_prebuffer_frames_{0};
   bool output_prebuffer_ready_{true};
 #ifdef USE_ESP_AFE_POST_AGC
@@ -357,27 +342,21 @@ class EspAfe final : public Component, public AudioProcessor {
   static constexpr size_t BRIDGE_RING_FRAMES = 4;
   static constexpr size_t RINGBUFFER_ITEM_HEADER_BYTES = 8;
 
-#ifdef USE_ESP_AFE_GMF_PATH
   RingbufHandle_t feed_input_ring_{nullptr};
   uint8_t *feed_input_ring_storage_{nullptr};
   StaticRingbuffer_t *feed_input_ring_struct_{nullptr};
-#endif
 
-#ifdef USE_ESP_AFE_GMF_PATH
   static int32_t manager_read_cb_(void *buffer, int bytes, void *ctx, uint32_t ticks);
   static void manager_result_cb_(afe_fetch_result_t *result, void *ctx);
   esp_gmf_err_io_t gmf_input_acquire_(esp_gmf_payload_t *load, uint32_t wanted_size, int wait_ticks);
   esp_gmf_err_io_t gmf_output_release_(esp_gmf_payload_t *load, int wait_ticks);
-#endif
   bool start_pipeline_();
   bool pause_pipeline_();
   void stop_pipeline_();
-#ifdef USE_ESP_AFE_GMF_PATH
   void flush_pipeline_before_stop_();
   void drain_feed_input_ring_();
   void *acquire_gmf_feed_slot_(size_t feed_bytes, TickType_t ticks_to_wait);
   bool commit_gmf_feed_slot_(void *slot);
-#endif
   void update_fetch_ring_free_pct_();
 
   // Fetch bridge: manager callback writes, process() reads non-blocking.
@@ -418,8 +397,6 @@ class EspAfe final : public Component, public AudioProcessor {
   int fetch_task_priority_{5};
   int fetch_task_stack_size_{3072};
   char input_format_override_[5]{};
-  bool feed_buf_in_psram_{false};    // Direct/split-frame scratch placement; 1:1
-                                     // GMF feeds use ring slots.
   bool feed_ring_in_psram_{false};   // ~12 KB staging ring (default internal, ~20
                                      // us/frame faster on Core 0)
   bool fetch_ring_in_psram_{false};  // ~4 KB output ring (default internal, ~6.8

@@ -183,14 +183,12 @@ void EspAfe::dump_diagnostics() {
     s.control_requested = this->diagnostic_aec_requested_;
     s.control_ret = this->diagnostic_aec_ret_;
     s.config = this->afe_config_;
-#ifdef USE_ESP_AFE_GMF_PATH
     s.manager = this->afe_manager_;
     if (this->afe_manager_ != nullptr) {
       esp_gmf_afe_manager_features_t features{};
       s.features_ret = esp_gmf_afe_manager_get_features(this->afe_manager_, &features);
       s.gmf_aec = features.aec;
     }
-#endif
     s.requested = this->aec_enabled_.load(std::memory_order_relaxed);
     s.request = this->processing_request_.load(std::memory_order_acquire);
     s.epoch = this->manager_epoch_.load(std::memory_order_acquire);
