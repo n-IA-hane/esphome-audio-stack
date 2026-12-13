@@ -217,6 +217,9 @@ void EspAfe::dump_diagnostics() {
       s.nlp = cfg.aec_nlp_level;
       s.se = cfg.se_init;
       s.ns = cfg.ns_init;
+#ifdef USE_ESP_AFE_P4_MONO_NS
+      s.ns = s.ns || this->post_ns_.active();
+#endif
       s.vad = cfg.vad_init;
       s.agc = cfg.agc_init;
       s.wakenet = cfg.wakenet_init;

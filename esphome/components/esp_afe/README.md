@@ -97,6 +97,16 @@ For the hardware and reference walkthrough, start with the
 [mic + ref] -> |AEC| -> |NS| -> |VAD| -> |AGC| -> [clean output]
 ```
 
+On ESP32-P4 engineering samples using mono SR, ESP-SR 2.6.2 produced
+a periodic two-sample spike every 1,024 samples with integrated noise
+suppression. These builds use the standalone Espressif WebRTC processor
+on the AFE output instead. The existing switch still controls noise
+suppression. The voice detector observes the AFE signal before this step.
+The result callback collects complete 160-sample blocks and retains the
+remainder for the next callback. No new task is started. Two reusable
+PCM arrays require 640 bytes, in addition to the WebRTC state.
+
+
 **Dual-mic (MMR/MMNR) mode** (`se_enabled: true` with `mic_num: 2`):
 
 ```text

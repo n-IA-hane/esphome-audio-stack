@@ -86,6 +86,9 @@ void EspAfe::configure_afe_features_(afe_config_t *cfg, int afe_mic_channels) {
   cfg->se_init = afe_mic_channels >= 2;
 
   cfg->ns_init = this->ns_enabled_.load(std::memory_order_relaxed);
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  if (this->use_post_ns_()) cfg->ns_init = false;
+#endif
   cfg->ns_model_name = nullptr;
   cfg->afe_ns_mode = AFE_NS_MODE_WEBRTC;
 
@@ -311,6 +314,15 @@ bool EspAfe::install_instance_(AfeInstance *instance) {
   }
 #endif
 
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  if (this->use_post_ns_() && this->ns_enabled_.load(std::memory_order_relaxed)) {
+    if (!this->post_ns_.prepare()) {
+      ESP_LOGE(TAG, "WebRTC noise suppression setup failed");
+      return cleanup_failed_install();
+    }
+    ESP_LOGI(TAG, "WebRTC noise suppression after AFE, 10 ms");
+  }
+#endif
   const uint32_t aec_request = this->aec_enabled_.snapshot();
   const bool aec_requested = AecIntent::enabled(aec_request);
   const int aec_ret = esp_gmf_afe_manager_enable_features(this->afe_manager_, ESP_AFE_FEATURE_AEC, aec_requested);

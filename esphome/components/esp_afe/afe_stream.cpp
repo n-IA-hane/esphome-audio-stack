@@ -264,7 +264,18 @@ void EspAfe::manager_result_cb_(afe_fetch_result_t *result, void *ctx) {
   payload.buf = reinterpret_cast<uint8_t *>(result->data);
   payload.valid_size = result->data_size;
   payload.buf_length = result->data_size;
-  self->gmf_output_release_(&payload, 0);
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  if (self->post_ns_.active()) {
+    self->post_ns_.process(result->data, result->data_size / sizeof(int16_t), [self, &payload](int16_t *pcm, size_t bytes) {
+      payload.buf = reinterpret_cast<uint8_t *>(pcm);
+      payload.valid_size = payload.buf_length = bytes;
+      self->gmf_output_release_(&payload, 0);
+    });
+  } else
+#endif
+  {
+    self->gmf_output_release_(&payload, 0);
+  }
 #ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
   // Preserve selected PCM admission first. Vendor outputs remain borrowed
   // only until this callback returns; the observer copies into its own queue.

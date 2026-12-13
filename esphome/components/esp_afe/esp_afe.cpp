@@ -809,6 +809,9 @@ bool EspAfe::start_pipeline_() {
 #ifdef USE_ESP_AFE_POST_AGC
   this->reset_post_afe_agc_();
 #endif
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  this->post_ns_.reset();
+#endif
   // Installing the read callback resumes the manager, so install output first.
   if (esp_gmf_afe_manager_set_result_cb(this->afe_manager_, &EspAfe::manager_result_cb_, this) != ESP_GMF_ERR_OK) {
     return false;
@@ -947,6 +950,9 @@ bool EspAfe::prepare_runtime_() {
 }
 
 void EspAfe::release_runtime_buffers_() {
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  this->post_ns_.release();
+#endif
 #ifdef USE_ESP_AFE_POST_AGC
   this->release_post_afe_agc_();
 #endif

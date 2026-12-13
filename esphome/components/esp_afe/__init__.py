@@ -269,7 +269,15 @@ FINAL_VALIDATE_SCHEMA = _final_validate_post_agc
 
 
 async def to_code(config):
+    from esphome.components import esp32
     from esphome.components.esp_audio_stack.esp_sr import add_esp_sr_dependencies
+
+    if (
+        config[CONF_MIC_NUM] == 1
+        and esp32.get_esp32_variant() == esp32.VARIANT_ESP32P4
+        and CORE.config["esp32"].get("engineering_sample", False)
+    ):
+        cg.add_define("USE_ESP_AFE_P4_MONO_NS")
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)

@@ -15,6 +15,7 @@
 #include "../esp_audio_stack/audio_core_audio_utils.h"
 #include "afe_diagnostic_counter.h"
 #include "aec_intent.h"
+#include "post_afe_ns.h"
 
 #ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
 namespace esphome::esp_audio_stack {
@@ -228,6 +229,10 @@ class EspAfe final : public Component, public AudioProcessor {
   ~EspAfe() override;
 
  private:
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  PostAfeNs post_ns_;
+  bool use_post_ns_() const { return this->mic_num_ == 1 && this->afe_type_ == AFE_TYPE_SR; }
+#endif
   static int effective_feed_task_stack_size(int requested, const afe_config_t *config);
 
  protected:
