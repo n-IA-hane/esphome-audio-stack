@@ -68,9 +68,16 @@ def _check_weights(values):
     return values
 
 
+def _validate_residual(data):
+    if not all(math.isfinite(x) for x in data) or max(data) <= 0:
+        raise cv.Invalid("Invalid residual spectrum")
+    return data
+
+
 _WAKE_FILTER_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(WakeFilter),
+        cv.GenerateID("residual_id"): cv.declare_id(cg.float_),
         cv.GenerateID("weights_id"): cv.declare_id(cg.float_),
         cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
         cv.Required("calibration"): cv.Schema(
@@ -83,6 +90,11 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
                 ),
                 cv.Required("reference_gain_db"): cv.one_of(
                     *range(0, 31, 3), 34.5, 36, 37.5, float=True
+                ),
+                cv.Optional("residual"): cv.All(
+                    cv.ensure_list(cv.float_range(min=0, max=100)),
+                    cv.Length(min=129, max=129),
+                    _validate_residual,
                 ),
                 cv.Required("weights"): cv.All(
                     cv.ensure_list(cv.float_),
@@ -185,4 +197,10 @@ async def to_code(config):
                 var, src, weights, cal["mic_gain_db"], cal["reference_gain_db"]
             )
         )
+        if "residual" in cal:
+            cg.add_define("USE_ESP_AUDIO_STACK_WAKE_SPECTRUM")
+            spectrum = cg.progmem_array(
+                profile["residual_id"], cal["residual"], align=16
+            )
+            cg.add(filt.set_residual_profile(spectrum))
         cg.add(parent.set_wake_filter(filt))

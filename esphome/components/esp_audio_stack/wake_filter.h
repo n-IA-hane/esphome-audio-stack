@@ -6,6 +6,12 @@
 #include <cmath>
 #include <cstring>
 
+#include "wake_residual.h"
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
+#include <atomic>
+
+#include "esp_timer.h"
+#endif
 #include "dsps_biquad.h"
 #include "dsps_fir.h"
 #include "esphome/components/microphone/microphone.h"
@@ -26,6 +32,16 @@ class WakeFilter {
     reference_gain_ = reference_gain;
     std::memcpy(weights_, weights, sizeof(weights_));
   }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+  void set_residual_profile(const float *leakage) { residual_ = WakeResidual::create(leakage); }
+  bool has_spectrum() const { return residual_ != nullptr; }
+  ~WakeFilter() { WakeResidual::destroy(residual_); }
+#endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
+  uint32_t frames() const { return frames_.load(std::memory_order_relaxed); }
+  uint32_t time_us() const { return time_.load(std::memory_order_relaxed); }
+  uint32_t max_us() const { return max_.load(std::memory_order_relaxed); }
+#endif
   bool owns(void *token) const { return owner_ == token; }
   bool muted() const { return !listener_->is_running() || listener_->get_mute_state() || source_->get_mute_state(); }
   float gain() const { return gain_; }
@@ -52,6 +68,9 @@ class WakeFilter {
       reset();
       return nullptr;
     }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
+    const auto start_us = esp_timer_get_time();
+#endif
     if (!active_ && !initialize_()) {
       reset();
       return nullptr;
@@ -75,9 +94,23 @@ class WakeFilter {
       std::memcpy(delay_a_, delay_a_ + BLOCK, 47 * sizeof(float));
       std::memcpy(delay_r_, delay_r_ + BLOCK, 36 * sizeof(float));
       if (dsps_biquad_f32(input_, tmp_, BLOCK, hp2_, state_[4]) != ESP_OK) return fail_();
-      for (size_t j = 0; j < BLOCK; j++)
-        output_[base + j] = static_cast<int16_t>(std::clamp(tmp_[j] * 4.f, -32768.f, 32767.f));
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+      if (residual_) {
+        for (size_t j = 0; j < BLOCK; j++) residual_->frame[base + j] = tmp_[j] * 4.f;
+      } else
+#endif
+        for (size_t j = 0; j < BLOCK; j++)
+          output_[base + j] = static_cast<int16_t>(std::clamp(tmp_[j] * 4.f, -32768.f, 32767.f));
     }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+    if (residual_ && !residual_->render(b, output_)) return fail_();
+#endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
+    const uint32_t elapsed = esp_timer_get_time() - start_us;
+    if (elapsed > max_us()) max_.store(elapsed, std::memory_order_relaxed);
+    time_.fetch_add(elapsed, std::memory_order_relaxed);
+    frames_.fetch_add(1, std::memory_order_relaxed);
+#endif
     const bool ready = active_;
     active_ = true;
     return ready ? output_ : nullptr;  // Prime every delay line before switching.
@@ -93,7 +126,13 @@ class WakeFilter {
     reset();
     return nullptr;
   }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+  WakeResidual *residual_{nullptr};
+#endif
   bool initialize_() {
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+    if (residual_) residual_->clear();
+#endif
     std::memset(state_, 0, sizeof(state_));
     std::memset(delay_d_, 0, sizeof(delay_d_));
     std::memset(delay_a_, 0, sizeof(delay_a_));
@@ -102,6 +141,9 @@ class WakeFilter {
            dsps_fir_init_f32(&mic_fir_, weights_, history_b_, 96) == ESP_OK &&
            dsps_fir_init_f32(&ref_fir_, weights_ + 96, history_r_, 64) == ESP_OK;
   }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
+  std::atomic<uint32_t> frames_{}, time_{}, max_{};
+#endif
   void *owner_{nullptr};
   microphone::Microphone *listener_{nullptr}, *source_{nullptr};
   float gain_{}, reference_gain_{};

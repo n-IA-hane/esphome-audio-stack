@@ -71,3 +71,28 @@ with the same playback, including transitions into and out of playback.
 The filter uses ESP-DSP assembly on the S3 and fixed scratch storage.
 It creates no extra task. Removing the second entry and reconnecting the
 detector to the original microphone excludes the filter at compile time.
+
+## Optional suppression by frequency
+
+A second playback-only recording can estimate how much speaker energy
+survives the spatial prediction in each frequency band. Use the same board,
+slot order, gains and geometry. Use different playback material from the
+first recording. Both captures must contain just local playback.
+
+```sh
+python tools/calibrate_wake_filter.py captures/playback \
+  --slots 2 0 1 --mic-gain-db 12 --reference-gain-db 37.5 \
+  --residual-folder captures/second-take > wake.json
+```
+
+Including the resulting `residual` table selects a 256-point real FFT at
+16 kHz. A sine window with 50% overlap adds 128 samples (8 ms) to the
+wake path. Each band is attenuated in proportion to predicted residual
+power, with a minimum amplitude multiplier of 0.15. This can suppress
+speech as well as playback. Test on independent recordings and compare
+actual detections before selecting it for an installation.
+
+The extra stage uses the existing Espressif DL FFT library and a PSRAM
+workspace allocated once at setup. If that allocation fails, the microphone
+keeps the spatial predictor alone. Omitting `--residual-folder` leaves the
+extra stage out of the build.

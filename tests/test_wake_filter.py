@@ -171,6 +171,12 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
     assert model["slots"] == [2, 0, 1] and len(model["weights"]) == 208
     assert model["weights"][45] == pytest.approx(0.6, abs=0.01)
     assert model["weights"][129] == pytest.approx(-0.25, abs=0.01)
+    from tools.calibrate_wake_filter import residual_spectrum
+
+    leakage = residual_spectrum(read_capture(tmp_path), model["weights"])
+    assert len(leakage) == 129 and all(0 <= v <= 100 for v in leakage)
+    with pytest.raises(ValueError, match="208"):
+        residual_spectrum(read_capture(tmp_path), model["weights"][:-1])
     path = tmp_path / "manifest.json"
     meta = json.loads(path.read_text())
     meta["records"][-1]["timestamp_us"] += 10000
@@ -184,6 +190,8 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
     [
         ("default", None),
         ("filtered", None),
+        ("spectrum", None),
+        ("bad_bins", "residual spectrum"),
         ("swapped", "slot order"),
         ("self", "ordinary microphone"),
         ("wrong_gain", "reference_pga"),
@@ -224,6 +232,10 @@ def test_microphone_binding(tmp_path, variant, error):
                 "reference_gain_db": 37.5,
             },
         }
+        if variant in ("spectrum", "bad_bins"):
+            profile["calibration"]["residual"] = [
+                0.0 if variant == "bad_bins" else 0.001
+            ] * 129
         doc["microphone"].append(
             {"platform": "esp_audio_stack", "id": "focused", "wake_filter": profile}
         )
@@ -246,4 +258,90 @@ def test_microphone_binding(tmp_path, variant, error):
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         main = (tmp_path / "build/src/main.cpp").read_text()
-        assert ("audio_bus->set_wake_filter(" in main) == (variant == "filtered")
+        assert ("audio_bus->set_wake_filter(" in main) == (
+            variant in ("filtered", "spectrum")
+        )
+        assert ("->set_residual_profile(" in main) == (variant == "spectrum")
+
+
+def test_spectral_fallback_overlap_and_gain(tmp_path):
+    """Independent real DFT with the packed DC/Nyquist layout from dl_fft."""
+    (tmp_path / "esphome/core").mkdir(parents=True)
+    (tmp_path / "esphome/core/defines.h").write_text(
+        "#define USE_ESP_AUDIO_STACK_WAKE_SPECTRUM\n"
+    )
+    (tmp_path / "esp_heap_caps.h").write_text("""
+#include <cstdlib>
+constexpr int MALLOC_CAP_SPIRAM=1,MALLOC_CAP_8BIT=2;
+inline void *heap_caps_aligned_alloc(size_t a,size_t n,int){void *p=nullptr;return posix_memalign(&p,a,n)==0?p:nullptr;}
+inline void heap_caps_free(void *p){free(p);}
+""")
+    (tmp_path / "dl_rfft.h").write_text("""
+#include <complex>
+#include <cassert>
+constexpr int ESP_OK=0;
+struct dl_fft_f32_t{};
+bool fail_init=false,fail_run=false;
+inline dl_fft_f32_t *dl_rfft_f32_init(int n,int){assert(n==256);return fail_init?nullptr:new dl_fft_f32_t;}
+inline void dl_rfft_f32_deinit(dl_fft_f32_t *s){delete s;}
+inline int dl_rfft_f32_run(dl_fft_f32_t*,float *x){
+ if(fail_run)return -1;
+ float out[256]{};
+ for(int k=0;k<=128;k++){
+ std::complex<double> z{};
+ for(int t=0;t<256;t++)z+=double(x[t])*std::polar(1.,-2*M_PI*t*k/256.);
+ if(k==128)out[1]=z.real();else{out[2*k]=z.real();if(k)out[2*k+1]=z.imag();}
+ }
+ std::copy_n(out,256,x);return 0;
+}
+inline int dl_irfft_f32_run(dl_fft_f32_t*,float *x){
+ float out[256]{};
+ for(int t=0;t<256;t++){
+ double v=x[0]+((t%2)?-x[1]:x[1]);
+ for(int k=1;k<128;k++)v+=2*(std::complex<double>(x[2*k],x[2*k+1])*std::polar(1.,2*M_PI*t*k/256.)).real();
+ out[t]=v/256.;
+ }
+ std::copy_n(out,256,x);return 0;
+}
+""")
+    source = tmp_path / "spectral.cpp"
+    source.write_text("""
+#include "wake_residual.h"
+using esphome::esp_audio_stack::WakeResidual;
+int main(){
+ float profile[129]{};
+ fail_init=true;assert(!WakeResidual::create(profile));fail_init=false;
+ auto *s=WakeResidual::create(profile);
+ assert(s);int16_t mic[256]{},out[256]{};
+ s->clear();
+ for(int j=0;j<256;j++)s->frame[j]=float(j%2?-9000:12000);
+ assert(s->render(mic,out));
+ assert(std::abs(out[0])<2 && std::abs(out[128]-12000)<4);
+ std::fill_n(s->frame,256,0.f);assert(s->render(mic,out));
+ assert(std::abs(out[0]-12000)<4 && std::abs(out[1]+9000)<4);
+ assert(std::abs(out[255])<4);
+ s->clear();std::fill_n(profile,129,1.f);
+ std::fill_n(mic,256,10000);std::fill_n(s->frame,256,10000.f);
+ assert(s->render(mic,out)&&s->render(mic,out)&&s->render(mic,out));
+ assert(out[192]>4200 && out[192]<5000);
+ fail_run=true;assert(!s->render(mic,out));
+ WakeResidual::destroy(s);
+}
+""")
+    executable = tmp_path / "spectral"
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++20",
+            "-O2",
+            "-I",
+            str(tmp_path),
+            "-I",
+            str(DSP),
+            str(source),
+            "-o",
+            str(executable),
+        ],
+        check=True,
+    )
+    subprocess.run([str(executable)], check=True)

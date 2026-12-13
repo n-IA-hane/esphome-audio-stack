@@ -50,9 +50,11 @@ def read_capture(folder):
     return np.column_stack(arrays)
 
 
-def highpass(data):
+def highpass(data, output=False):
     # Same 1600 Hz section as the S3. Keep the sample order across blocks.
     b, a1, a2 = 0.63891719332, -1.142929821, 0.41273895227
+    if output:
+        b, a1, a2 = 0.8118108646, -1.5878962626, 0.65934719577
     out = np.empty_like(data, dtype=float)
     for k in range(data.shape[1]):
         w1 = w2 = 0.0
@@ -63,7 +65,7 @@ def highpass(data):
     return out
 
 
-def fit(data):
+def _validated(data):
     if data.ndim != 2 or data.shape[1] != 3 or len(data) < 32000:
         raise ValueError(
             "Need at least two seconds of aligned microphone pair and reference"
@@ -73,6 +75,11 @@ def fit(data):
         raise ValueError("Clipping or invalid samples. Lower input gain and repeat")
     if np.min(np.std(data, axis=0)) < 100:
         raise ValueError("Insufficient playback or missing channel")
+    return data
+
+
+def fit(data):
+    data = _validated(data)
     # The odd nonlinear term accounts for level-dependent distortion in
     # the loudspeaker path. Use the same scaling and delays on the S3.
     d = data[:, 1] * np.abs(data[:, 1]) / 4096
@@ -101,6 +108,32 @@ def fit(data):
     return weights.tolist()
 
 
+def residual_spectrum(data, weights):
+    """Estimate leakage power from a separate take at the same gains."""
+    data = _validated(data)
+    if len(weights) != 208:
+        raise ValueError("Expected 208 spatial filter weights")
+    dist = data[:, 1] * np.abs(data[:, 1]) / 4096
+    y, b, r, d = highpass(np.column_stack((data, dist))).T
+    for z, before, taps in [
+        (b, 48, weights[:96]),
+        (r, 52, weights[96:160]),
+        (d, 24, weights[160:]),
+    ]:
+        y -= np.correlate(np.pad(z, (before, len(taps) - before - 1)), taps, "valid")
+    y = 4 * highpass(y[:, None], output=True)[:, 0]
+    window = np.sin((np.arange(256) + 0.5) * np.pi / 256)
+
+    def spectrum(signal):
+        frames = np.lib.stride_tricks.sliding_window_view(signal, 256)[::128]
+        return (np.abs(np.fft.rfft(frames * window)) ** 2).mean(axis=0)
+
+    ratio = spectrum(y) / np.maximum(1, spectrum(data[:, 1]))
+    if not np.isfinite(ratio).all() or not 0 < np.max(ratio) <= 100:
+        raise ValueError("Unstable residual spectrum")
+    return ratio.tolist()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -109,6 +142,11 @@ def main():
     )
     parser.add_argument("--mic-gain-db", type=float, required=True)
     parser.add_argument("--reference-gain-db", type=float, required=True)
+    parser.add_argument(
+        "--residual-folder",
+        type=Path,
+        help="Second playback-only capture for optional spectral suppression",
+    )
     args = parser.parse_args()
     if len(set(args.slots)) != 3 or not all(0 <= s < 16 for s in args.slots):
         parser.error("Provide three different physical TDM slots")
@@ -116,17 +154,19 @@ def main():
     if args.mic_gain_db not in gains or args.reference_gain_db not in gains:
         parser.error("Use actual ES7210 gain steps")
     weights = fit(read_capture(args.folder))
-    print(
-        json.dumps(
-            dict(
-                slots=args.slots,
-                mic_gain_db=args.mic_gain_db,
-                reference_gain_db=args.reference_gain_db,
-                weights=weights,
-            ),
-            allow_nan=False,
-        )
+    profile = dict(
+        slots=args.slots,
+        mic_gain_db=args.mic_gain_db,
+        reference_gain_db=args.reference_gain_db,
+        weights=weights,
     )
+    if args.residual_folder:
+        if args.residual_folder.resolve() == args.folder.resolve():
+            parser.error("Use an independent second recording for residual calibration")
+        profile["residual"] = residual_spectrum(
+            read_capture(args.residual_folder), weights
+        )
+    print(json.dumps(profile, allow_nan=False))
 
 
 if __name__ == "__main__":
