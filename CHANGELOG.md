@@ -1,37 +1,71 @@
 # Changelog
 
-## Unreleased
+## 2026.12.1-dev
 
-- **Breaking change.** Upgrade to ESPHome 2026.12.0 or newer before
-  updating Audio Stack, `esp_aec` or `esp_afe`. This applies to standalone
-  configurations as well as Intercom packages. CI uses ESPHome 2026.12.0b3.
+Development prerelease since [2026.12.0](#2026120).
 
-- Use packed RX samples directly for rate conversion when the active I2S
-  slots match the processor inputs. Honor `buffers_in_psram` for converter
-  storage. Keep I2S DMA internal and preserve the requested audio quality.
-- Correct the real FFT permutation table size for Espressif dl_fft 0.8.0.
-  The build checks the vendor sources and keeps the original direct path
-  when a table cannot be allocated or its indices would overflow.
-- Assemble full and partial input frames in the GMF ring. Existing
-  `feed_buf_in_psram` settings remain valid. Use `feed_ring_in_psram` to
-  control the placement of that storage.
-- Support ESPHome 2026.12.0b3 speaker idle handling. Draining playback still
-  releases the speaker request after the last DMA completion.
-- Update the AFE manager to GMF AI Audio 1.2.0 and both audio processors to
-  ESP-SR 2.6.2. This ESP-SR release requires ESP-DL 3.3.13, replacing 3.3.15.
-  Both processors now apply the ESP-IDF 6 header fix to ESP-DL.
-- Update Audio Effects to 1.4.6. ESP32-P4 boards before rev 3 continue using
-  1.3.0~1. Keep the correct board revision when rebuilding.
+**Breaking change.** Upgrade the builder to ESPHome **2026.12.0 or newer**
+before updating `esp_audio_stack`, `esp_aec` or `esp_afe`, including standalone
+configurations. The development CI configuration targets 2026.12.0b3.
+Stay on Audio Stack `v2026.12.0` if you still build with ESPHome 2026.11.
 
-- Add optional offline `--analyze --echo-delay` measurements of paired AEC
-  inputs and a [repeatable tuning sequence](docs/AUDIO_TUNING.md#compare-playback-starts-and-tune-one-board).
+### Wake words during playback
 
-- Warn before flashing the ESP32-S3 standalone AEC settings associated with
-  [the Onju Voice stall](https://github.com/n-IA-hane/esphome-audio-stack/issues/18).
-  The cause of that stall remains under investigation.
+- Add an experimental [wake filter](docs/WAKE_FILTER.md) for ESP32-S3 with
+  two independent TDM microphones, PSRAM and a hardware playback reference.
+  It is off by default. Existing configurations need no microphone changes.
+- Keep calls and Assist on their existing processed microphone. With standalone
+  AEC, Micro Wake Word can use both microphones before averaging or while
+  AEC uses the first one. Dual AFE with SE/BSS is also supported.
+- [Calibrate on the device](docs/WAKE_FILTER.md#calibrate-on-the-device)
+  using two locally generated sounds. The second pass checks the estimate
+  before saving. Cancellation keeps the last valid profile. The temporary
+  workspace reuses the recording memory for the solver.
+- Reduce residual speaker leakage by frequency and track changes in the
+  balance between microphones. Only the detector gets the extra gain.
+  The VoIP Stack Box V2 FULL package provides panel and Home Assistant
+  controls. Standalone configurations can supply their own buttons.
 
-- Silence the complete standalone AEC frame when ESP-SR reports an unexpected
-  output byte count. This prevents a reused buffer from repeating old speech.
+### Audio reliability and memory
+
+- Refill speaker DMA before running microphone callbacks on hardware
+  reference paths. Account for the final playback blocks until completion
+  and handle the ESPHome speaker idle state when draining playback.
+- Silence the whole standalone AEC frame when ESP-SR returns an unexpected
+  byte count, preventing stale speech from a reused buffer.
+- Size the rate converter's output buffer using the Audio Effects API.
+  Keep the delivered frame length and resampling quality unchanged.
+- Honor `buffers_in_psram` for converter storage while keeping I2S DMA in
+  internal RAM. Use packed input directly where possible and let Espressif
+  split channels into their destination buffers.
+- Assemble full and partial AFE frames directly in the GMF ring. Configure
+  its placement with `feed_ring_in_psram`. Existing `feed_buf_in_psram`
+  entries remain accepted.
+- Correct the real FFT permutation table size for Espressif `dl_fft` 0.8.0
+  in the build tree. Keep the direct calculation when allocation fails or
+  the indices would overflow.
+
+### Dependencies and board support
+
+- Update Audio Effects to **1.4.6** on supported chips. ESP32-P4 revisions
+  before 3.0 stay on **1.3.0~1**. Select the correct hardware revision.
+- Update GMF AI Audio to **1.2.0** for AFE. Both processors use ESP-SR
+  **2.6.2**, which requires ESP-DL **3.3.13** in place of **3.3.15**.
+  Both apply the ESP-IDF 6 header compatibility fix.
+- Add [experimental M5Stack examples](docs/AUDIO_TUNING.md#experimental-m5stack-board-examples)
+  for AtomS3R with Atomic Voice Base and StickS3.
+
+### Diagnostics and known issue
+
+- Measure [reference delay per playback window](docs/AUDIO_TUNING.md#compare-playback-starts-and-tune-one-board)
+  with `--analyze --echo-delay`. Report the actual software reference buffer
+  capacity and include standard I2S playback feedback in optional level meters.
+- Compare [aligned AFE recordings](docs/AUDIO_TUNING.md#compare-aligned-afe-recordings-by-scene)
+  by scene and [check BSS output selection](docs/AUDIO_TUNING.md#compare-bss-output-selection-offline)
+  against the mono output.
+- Warn during validation about the ESP32-S3 standalone AEC combination
+  `sr_low_cost` and `filter_length: 6`. The [Onju Voice startup stall](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)
+  remains under investigation. Use a known working length for your board.
 
 ## 2026.12.0
 
