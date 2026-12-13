@@ -160,11 +160,12 @@ bool WakeCalibration::calibration_frame(WakeFilter &filter, const int16_t *a, co
     pending_.store(nullptr);
   }
   if (!busy_.load()) return false;
-  if (recording_.load() && a && b && ref && len == 256) {
+  if (recording_.load() && a && b && ref && len != 0 && len % 256 == 0) {
     writing_ = true;
     if (recording_.load()) {
       const auto i = samples_.load();
-      if (i + len <= SAMPLE_COUNT) {
+      if (i < SAMPLE_COUNT) {
+        len = std::min<size_t>(len, SAMPLE_COUNT - i);
         std::memcpy(session_->recording.pcm[0] + i, a, len * 2);
         std::memcpy(session_->recording.pcm[1] + i, b, len * 2);
         std::memcpy(session_->recording.pcm[2] + i, ref, len * 2);

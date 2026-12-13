@@ -181,17 +181,21 @@ def _validate_wake_filter(config, full):
     afe = next(
         (a for a in entries("esp_afe") if a[CONF_ID] == stack.get("processor_id")), {}
     )
+    dual_afe = afe.get("mic_num") == 2 and stack.get("mic_mix") == "passthrough"
+    mono_aec = stack.get("mic_mix") == "average" and any(
+        a[CONF_ID] == stack.get("processor_id") for a in entries("esp_aec")
+    )
     slots = [*stack.get("tdm_mic_slots", []), stack.get("tdm_ref_slot")]
     if (
-        afe.get("mic_num") != 2
+        not (dual_afe or mono_aec)
+        or len(slots) != 3
         or not stack.get("use_tdm_reference")
-        or stack.get("mic_mix") != "passthrough"
         or stack.get("output_sample_rate") != 16000
         or stack.get("sample_rate") != 48000
         or (cal is not None and slots != cal["slots"])
     ):
         raise cv.Invalid(
-            "wake_filter requires a matching 48/16 kHz dual TDM AFE slot order and reference"
+            "wake_filter requires a matching 48/16 kHz dual TDM slot order and reference with dual AFE or averaged AEC"
         )
     controls = {
         key

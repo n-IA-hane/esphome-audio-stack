@@ -662,10 +662,8 @@ class ESPAudioStack final : public Component {
     size_t tdm_tx_frame_bytes{0};
 
     // ── Working buffers (heap-allocated, owned by audio_task_) ──
-    // processor_mic_buffer is interleaved when a secondary mic is active
-    // (layout: [mic1[i], mic2[i]] for i in [0, rx_frames)).
-    // Rate conversion reads rx_buffer with a stride, so no separate
-    // deinterleave buffer is kept.
+    // Auxiliary microphone storage holds interleaved processor input, the
+    // second AFE plane, or both wake planes with a mono processor.
     int16_t *rx_buffer{nullptr};
     int16_t *mic_buffer{nullptr};
     int16_t *processor_mic_buffer{nullptr};

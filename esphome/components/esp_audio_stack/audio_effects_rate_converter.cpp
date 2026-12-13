@@ -449,7 +449,8 @@ class MultiChannelAudioEffectsRateConverterImpl {
     // destination, so retain the strided path for partial and mixed output.
     bool split = stride == this->channels_ && mic_interleaved == nullptr && num_mic_ch >= 1 && num_mic_ch <= 2;
 #ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
-    split = split && num_mic_ch == 1;
+    // A planar consumer needs both original channels before mono mixing.
+    split = split && (num_mic_ch == 1 || mic_secondary != nullptr);
 #endif
     if (split) {
       esp_ae_sample_t planes[MAX_RATE_CVT_CHANNELS]{};
@@ -484,7 +485,7 @@ class MultiChannelAudioEffectsRateConverterImpl {
       for (size_t i = 0; i < count; i++) {
         const int16_t first = in[i * stride + offsets[0]];
 #ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
-        mono[i] = dual ? average_microphones(first, in[i * stride + offsets[1]]) : first;
+        mono[i] = dual && secondary == nullptr ? average_microphones(first, in[i * stride + offsets[1]]) : first;
 #else
         mono[i] = first;
 #endif

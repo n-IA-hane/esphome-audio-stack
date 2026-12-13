@@ -3,7 +3,7 @@
 This opt-in path estimates local loudspeaker leakage using both microphones
 and the electrical playback reference. It runs only for a separate ESPHome
 microphone assigned to Micro Wake Word. Keep Voice Assistant and call audio
-on the original AFE microphone. The two microphones share the Audio Stack
+on the original processed microphone. The two microphones share the Audio Stack
 bus and a single wake-word detector.
 
 This is an acoustic calibration for one installation. Results depend on
@@ -15,9 +15,22 @@ quiet speech harder to hear.
 ## Calibrate on the device
 
 The Waveshare Box V2 FULL package enables this path when you explicitly add
-`wake_filter` to `firmware_features` with `voice`, `wake_word`, dual AFE
-and passthrough. Without it, both physical microphones still feed the AFE.
-The extra wake-word microphone and the calibration code are omitted.
+`wake_filter` to `firmware_features` alongside `voice` and `wake_word`.
+Choose one of these two input layouts.
+
+| Processor | `mic_mix` | Assist and calls | Wake filter input |
+| --- | --- | --- | --- |
+| `afe` | `passthrough` | Dual AFE with SE/BSS | Two microphone planes and playback reference |
+| `aec` | `average` | Standalone AEC with averaged input | Two microphone planes before averaging and the same reference |
+
+Both layouts convert the three physical inputs once. With averaged AEC,
+Audio Stack reserves both planes at audio setup (2,048 bytes total for
+two 512-sample channels at 16 bits). A 512-sample period delivers two 256-sample
+windows to the detector. Both become available together after 32 ms at
+16 kHz. Calibration records the same physical planes before averaging.
+During quiet playback the detector uses the selected processor output.
+Removing `wake_filter` omits the dedicated microphone and calibration code
+and leaves the selected processor and microphone mix in place.
 
 1. Put the device where you use it. Enable wake-word detection, unmute the
    microphones and speaker and select a comfortable playback volume.
@@ -34,7 +47,7 @@ The extra wake-word microphone and the calibration code are omitted.
 
 Only coefficients, gain and layout information and integrity metadata go
 into two alternating preference slots. Calibration never starts automatically
-at boot. Without a matching profile the detector receives the original AFE
+at boot. Without a matching profile the detector receives the original processor
 output.
 
 The detector reuses its buffers during playback. Pressing **Start** allocates
@@ -53,9 +66,9 @@ The offline procedure below is independent of on-device calibration.
 ## Make an offline calibration
 
 Use an ESP32-S3 with two independent TDM microphones, hardware reference,
-48 kHz input, 16 kHz output and dual-microphone AFE. Select passthrough,
+48 kHz input, 16 kHz output and one of the layouts above. Always
 enable the input and reference PGA number controls, and note the applied
-gains and ordered slots. The ordinary AFE must work first.
+gains and ordered slots. The selected processor must work first.
 
 1. With the wake filter absent, follow the [PCM capture guide](AUDIO_TUNING.md#3-record-what-each-stage-actually-receives).
    Capture `processor_input` and `reference` together for 7 to 15 seconds.
@@ -101,13 +114,13 @@ micro_wake_word:
     - model: alexa
 ```
 
-The wake stream follows the source mute. It uses ordinary AFE output
+The wake stream follows the source mute. It uses ordinary processor output
 when the reference is quiet, the gains differ from calibration, the first
 filter frame is priming, or the required planar layout is unavailable.
 The detector keeps its own history. Check missed words and false wakes
 with the same playback, including transitions into and out of playback.
 The filter uses ESP-DSP assembly on the S3 and fixed scratch storage.
-It creates no extra task. Removing the second entry and reconnecting the
+Only explicit calibration starts a temporary worker. Removing the second entry and reconnecting the
 detector to the original microphone excludes the filter at compile time.
 
 ## Optional suppression by frequency
@@ -139,7 +152,7 @@ extra stage out of the build.
 
 With a residual spectrum, the wake microphone accepts `max_gain` from 1
 through 32. The default is 1. This is a linear multiplier for the wake
-detector only. It leaves the speaker volume, analog gain, AFE output for
+detector only. It leaves the speaker volume, analog gain, processor output for
 other clients and wake model threshold unchanged.
 
 ```yaml
@@ -152,7 +165,7 @@ wake_filter:
 The filter measures the peak over the current 256 samples before converting
 the residual to PCM16. When gain is enabled it limits the entire block to
 75% of digital full scale and recovers by at most 4% per block. In quiet
-conditions it uses the standard AFE signal with at most 8x gain. If the
+conditions it uses the standard processed signal with at most 8x gain. If the
 calibration no longer matches the device or the spectral workspace is
 unavailable, the microphone falls back to the original audio without this
 gain stage.

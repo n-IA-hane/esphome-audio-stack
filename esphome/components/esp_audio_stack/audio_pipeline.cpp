@@ -699,9 +699,12 @@ void ESPAudioStack::audio_session_() {
 
   ctx.rx_buffer = this->prealloc_rx_buffer_;
   ctx.mic_buffer = ctx.mic_separate ? this->prealloc_mic_buffer_ : ctx.rx_buffer;
-  if (ctx.processor_mic_channels > 1) {
+#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
+  if (ctx.processor_spec_loaded)
+#else
+  if (ctx.processor_mic_channels > 1)
+#endif
     ctx.processor_mic_buffer = this->prealloc_processor_mic_buffer_;
-  }
   ctx.spk_buffer = this->prealloc_spk_buffer_;
   ctx.spk_ref_buffer = this->prealloc_spk_ref_buffer_;
   ctx.tx_ref_mono_buffer = this->prealloc_tx_ref_mono_buffer_;
@@ -1125,15 +1128,26 @@ bool ESPAudioStack::process_rx_tdm_(AudioTaskCtx &ctx) {
     return false;
   }
   int16_t *ref_out = ctx.use_tdm_ref ? ctx.spk_ref_buffer : nullptr;
+#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
+  // Keep the two physical planes for the wake listener. The mono processor
+  // still consumes the original signed average, before input conditioning.
+  const auto planes = WakeInputPlanes::from(ctx.processor_mic_buffer, ctx.input_frame_size);
+  const bool planar = planes.secondary != nullptr;
+  auto *primary = planes.primary;
+  auto *secondary = planes.secondary;
+#else
   const bool planar = ctx.processor_planar_input && ctx.processor_mic_channels > 1;
+  auto *primary = ctx.mic_buffer;
+  auto *secondary = ctx.processor_mic_buffer;
+#endif
   const bool ok = planar
                       ? (ctx.i2s_bps == 4
                              ? this->rx_rate_converter_.process_planar_32(
                                    reinterpret_cast<const int32_t *>(ctx.rx_buffer), ctx.input_frame_size, ts,
-                                   ch_offsets, ctx.mic_buffer, ctx.processor_mic_buffer, ref_out, num_mic_ch)
+                                   ch_offsets, primary, secondary, ref_out, num_mic_ch)
                              : this->rx_rate_converter_.process_planar(
-                                   ctx.rx_buffer, ctx.input_frame_size, ts, ch_offsets, ctx.mic_buffer,
-                                   ctx.processor_mic_buffer, ref_out, num_mic_ch))
+                                   ctx.rx_buffer, ctx.input_frame_size, ts, ch_offsets, primary,
+                                   secondary, ref_out, num_mic_ch))
                       : ctx.i2s_bps == 4
                       ? this->rx_rate_converter_.process_multi_32(
                             reinterpret_cast<const int32_t *>(ctx.rx_buffer), ctx.input_frame_size, ts, ch_offsets,
@@ -1146,9 +1160,13 @@ bool ESPAudioStack::process_rx_tdm_(AudioTaskCtx &ctx) {
     this->fail_audio_session_("TDM RX audio-effects conversion");
     return false;
   }
+#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
+  if (planar) planes.mix_into(ctx.mic_buffer, ctx.input_frame_size);
+#else
   if (ctx.processor_mic_channels > 1) {
     ctx.processor_input = planar ? ctx.mic_buffer : ctx.processor_mic_buffer;
   }
+#endif
   return true;
 }
 #else
@@ -1582,31 +1600,37 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
       auto *filter = this->wake_filter_;
       if (filter != nullptr && filter->owns(slot.ctx)) {
         // The calibrated output belongs exclusively to this microphone. Never
-        // change the AFE frame shared by Assist, calls and other listeners.
+        // change the processed frame shared by Assist, calls and other listeners.
         if (filter->muted()) {
           filter->reset();
           continue;
         }
+#ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
+        const auto planes = WakeInputPlanes::from(ctx.processor_mic_buffer, ctx.input_frame_size);
+        const auto *primary = planes.primary;
+        const auto *secondary = planes.secondary;
+#else
+        const auto *primary = ctx.mic_buffer;
+        const auto *secondary = ctx.processor_planar_input && ctx.processor_mic_channels == 2
+                                    ? ctx.processor_mic_buffer : nullptr;
+#endif
+        const bool ready = ctx.use_tdm_ref && ctx.processor_ready && secondary != nullptr &&
+                           ctx.input_frame_size == ctx.current_output_frame_size && ctx.output_buffer == ctx.aec_output;
 #ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
         // Capture at the same boundary used to predict echo. While the
         // speaker is being measured only the wake listener is suspended.
-        if (filter->calibration_frame(*filter,ctx.mic_buffer,ctx.processor_mic_buffer,ctx.spk_ref_buffer,
-                                       ctx.processor_ready && ctx.processor_planar_input && ctx.processor_mic_channels==2 ?
-                                       ctx.input_frame_size : 0)) {
+        if (filter->calibration_frame(*filter, primary, secondary, ctx.spk_ref_buffer, ready ? ctx.input_frame_size : 0)) {
           filter->reset();
           continue;
         }
 #endif
-        if (ctx.use_tdm_ref && ctx.processor_ready && ctx.processor_planar_input &&
-            ctx.processor_mic_channels == 2 && ctx.input_frame_size == ctx.current_output_frame_size &&
-            ctx.output_buffer == ctx.aec_output && ctx.mic_gain_q31 == INT32_MAX && ctx.mic_gain_boost_q16 == 65536 &&
+        if (ready && ctx.mic_gain_q31 == INT32_MAX && ctx.mic_gain_boost_q16 == 65536 &&
             this->get_hardware_gain(false) == filter->gain() && this->get_hardware_gain(true) == filter->reference_gain()) {
-          auto *audio = filter->process(ctx.mic_buffer, ctx.processor_mic_buffer, ctx.spk_ref_buffer,
-                                        ctx.input_frame_size, ctx.output_buffer);
-          if (audio != nullptr) {
-            slot.fn(slot.ctx, reinterpret_cast<const uint8_t *>(audio), ctx.current_output_frame_bytes, 0);
+          if (filter->process_period(primary, secondary, ctx.spk_ref_buffer, ctx.input_frame_size, ctx.output_buffer,
+                                     [&slot](const int16_t *audio, size_t bytes) {
+                                       slot.fn(slot.ctx, reinterpret_cast<const uint8_t *>(audio), bytes, 0);
+                                     }))
             continue;
-          }
         } else {
           filter->reset();
         }

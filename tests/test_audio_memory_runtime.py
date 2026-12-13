@@ -359,6 +359,46 @@ int main() {
     compile_run(tmp_path, code, *flags)
 
 
+@pytest.mark.parametrize("wake", [False, True])
+def test_mono_aec_reserves_two_planes_only_for_wake_filter(tmp_path, wake):
+    header = COMPONENT / "audio_buffer_requirements.h"
+    code = f'#include "{header}"\n' + r"""
+#include <cassert>
+using namespace esphome::esp_audio_stack;
+struct Frame {
+ size_t rx_frame_bytes=6144, input_frame_bytes=512, speaker_frame_bytes=1536;
+ size_t bus_frame_bytes=1536, output_frame_bytes=512;
+ unsigned speaker_channels=1;
+ bool mic_separate=true, processor_planar_input=false, use_tdm_bus=true;
+ bool use_stereo_aec_ref=false, use_tdm_ref=true;
+};
+int main() {
+ Frame f;
+ auto req=AudioBufferRequirements::for_frame(f,true,true,true);
+ assert(req.mic_bytes==512 && req.spk_ref_bytes==512 && req.aec_output_bytes==512);
+ assert(AudioBufferRequirements::for_frame(f,true,false,true).processor_mic_bytes==0);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+ assert(req.processor_mic_bytes==1024);
+ int16_t storage[512]{}, mono[256]{};
+ auto pair=WakeInputPlanes::from(storage,256);
+ assert(pair.primary==storage && pair.secondary==storage+256);
+ pair.primary[0]=INT16_MIN; pair.secondary[0]=INT16_MAX;
+ pair.primary[1]=-2; pair.secondary[1]=-1;
+ pair.primary[2]=pair.secondary[2]=INT16_MIN;
+ pair.primary[255]=pair.secondary[255]=INT16_MAX;
+ pair.mix_into(mono,256);
+ assert(mono[0]==0 && mono[1]==-1 && mono[2]==INT16_MIN && mono[255]==INT16_MAX);
+#else
+ assert(req.processor_mic_bytes==0);
+#endif
+}
+"""
+    flags = ["-DUSE_ESP_AUDIO_STACK_MIC_DOWNMIX"]
+    if wake:
+        flags.append("-DUSE_ESP_AUDIO_STACK_WAKE_FILTER")
+    compile_run(tmp_path, code, *flags)
+
+
 def test_rate_converter_capacity_is_separate_from_delivered_frame(tmp_path):
     """48 kHz TDM, 16 kHz AFE and a 256-sample period with the 1.4.6 capacity check."""
     source = (COMPONENT / "audio_effects_rate_converter.cpp").read_text()

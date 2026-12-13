@@ -238,8 +238,8 @@ struct Rig : WakeFilter {
   }
   std::string_view status() const { return calibration_status(); }
   bool frame(size_t count=256, bool silence=false) {
-    int16_t a[256]{}, b[256]{}, r[256]{};
-    if (!silence) for (int i=0;i<256;++i) {
+    int16_t a[512]{}, b[512]{}, r[512]{};
+    if (!silence) for (size_t i=0;i<count;++i) {
       b[i]=int(rng()%4096)-2048;
       r[i]=int(rng()%4096)-2048;
       a[i]=(3*b[i]-r[i])/5+int(rng()%101)-50;
@@ -302,6 +302,12 @@ void capture() {
   rig.start_calibration();
   rig.capture(255);
   assert(!worker && rig.status()=="Incomplete audio" && rig.current.sequence==1);
+  rig.start_calibration();
+  rig.capture(512);
+  rig.compute();
+  rig.capture(512);
+  rig.compute();
+  assert(rig.status()=="Calibrated" && !rig.frame() && rig.current.sequence==2);
 }
 
 void cancel() {

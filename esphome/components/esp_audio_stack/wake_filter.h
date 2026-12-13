@@ -85,7 +85,24 @@ class WakeFilter
 #endif
   }
 
-  // nullptr selects the regular AFE stream. Never substitute unprocessed PCM.
+  // The standalone AEC produces a 512-sample period. Consume it in the
+  // same 256-sample windows as dual AFE, without queuing an extra period.
+  // Emit each window before reusing output_, including the priming fallback.
+  template<typename Emit>
+  bool process_period(const int16_t *a, const int16_t *b, const int16_t *ref, size_t count,
+                      const int16_t *normal, Emit emit) {
+    if (!a || !b || !ref || !normal || count == 0 || count % FRAME != 0) {
+      reset();
+      return false;
+    }
+    for (size_t pos = 0; pos < count; pos += FRAME) {
+      const auto *audio = process(a + pos, b + pos, ref + pos, FRAME, normal + pos);
+      emit(audio ? audio : normal + pos, FRAME * sizeof(int16_t));
+    }
+    return true;
+  }
+
+  // nullptr selects the regular processed stream. Never substitute unprocessed PCM.
   const int16_t *process(const int16_t *a, const int16_t *b, const int16_t *ref, size_t len,
                          const int16_t *normal = nullptr) {
 #ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION

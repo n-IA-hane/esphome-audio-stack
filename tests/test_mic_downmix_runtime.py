@@ -5,10 +5,12 @@ import subprocess
 
 import pytest
 
+from test_volume_reference_runtime import method
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(scope="module", params=[False, True], ids=["passthrough", "average"])
+@pytest.fixture(scope="module", params=[False, True, "wake"], ids=["passthrough", "average", "wake"])
 def converter(tmp_path_factory, request):
     path = tmp_path_factory.mktemp("mic-delivery")
     source = (
@@ -17,13 +19,35 @@ def converter(tmp_path_factory, request):
     header = (ROOT / "esphome/components/esp_audio_stack/esp_audio_stack.h").read_text()
     declarations = header[header.index("class AudioEffectsRateConverterImpl;"):header.index("/// Full-duplex I2S")]
     implementation = source[source.index("namespace {"):source.index("#endif  // esp-audio-libs headers available")]
+    pipeline = (ROOT / "esphome/components/esp_audio_stack/audio_pipeline.cpp").read_text()
+    tdm = method(pipeline, "bool ESPAudioStack::process_rx_tdm_(")
     cpp = path / "conversion.cpp"
     cpp.write_text(
         (ROOT / "tests/fixtures/rate_conversion.cpp").read_text()
         + "\n#include <memory>\n#define USE_ESP_AUDIO_STACK_MULTI_RX\n"
+        + f'\n#include "{ROOT / "esphome/components/esp_audio_stack/audio_buffer_requirements.h"}"\n'
         + declarations
         + implementation
         + r"""
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+using esphome::esp_audio_stack::WakeInputPlanes;
+struct AudioTaskCtx {
+  struct { uint8_t stride, mic_slots[2], reference_slot; } rx_layout;
+  int tdm_second_mic_slot=0;
+  bool use_tdm_ref=true,processor_planar_input=false;
+  unsigned processor_mic_channels=1,rx_rate_converter_channels=3,i2s_bps;
+  size_t input_frame_size;
+  int16_t *rx_buffer,*processor_mic_buffer,*mic_buffer,*spk_ref_buffer,*processor_input;
+};
+struct ESPAudioStack {
+  MultiChannelAudioEffectsRateConverter &rx_rate_converter_;
+  void fail_audio_session_(const char*) { assert(false); }
+  bool process_rx_tdm_(AudioTaskCtx &);
+};
+"""
+        + tdm
+        + r"""
+#endif
 int16_t value(unsigned slot,unsigned frame){return int16_t((slot%2 ? -1 : 1)*(300*(slot+1)+7*frame));}
 int main(int argc,char**argv){
   assert(argc>=6&&argc<=8);unsigned bits=std::atoi(argv[1]),ratio=std::atoi(argv[2]),mics=std::atoi(argv[3]),ref=std::atoi(argv[4]);
@@ -71,6 +95,31 @@ int main(int argc,char**argv){
         if(ref)assert(reference[i+1]==value(offsets[mics],i*ratio));
         if(stereo)for(unsigned ch=0;ch<mics;++ch)assert(stereo[i*mics+ch]==value(offsets[ch],i*ratio));
       }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+      if(mics==2 && ref && !borrow){
+        using esphome::esp_audio_stack::WakeInputPlanes;
+        assert(WakeInputPlanes::from(nullptr,count).secondary==nullptr);
+        int16_t storage[2*count+2]{},sum[count]{},feedback[count]{};
+        auto planes=WakeInputPlanes::from(storage+1,count);
+        ESPAudioStack stack{c};
+        AudioTaskCtx ctx{};
+        ctx.rx_layout={uint8_t(stride),{offsets[0],offsets[1]},offsets[2]};
+        ctx.i2s_bps=bits/8;
+        ctx.input_frame_size=count;
+        ctx.rx_buffer=bits==32 ? reinterpret_cast<int16_t *>(in32.data()) : in16.data();
+        ctx.processor_input=ctx.mic_buffer=sum;
+        ctx.spk_ref_buffer=feedback;
+        ctx.processor_mic_buffer=cycle==0 ? nullptr : storage+1;
+        assert(stack.process_rx_tdm_(ctx) && ctx.processor_input==sum);
+        for(unsigned i=0;i<count;++i){
+          assert(sum[i]==mono[i+1] && feedback[i]==reference[i+1]);
+          if(!cycle)continue;
+          assert(planes.primary[i]==value(offsets[0],i*ratio));
+          assert(planes.secondary[i]==value(offsets[1],i*ratio));
+        }
+        assert(storage[0]==0 && storage[2*count+1]==0 && allocation_calls==before);
+      }
+#endif
       assert(mono.front()==12345&&mono.back()==12345&&reference.front()==12345&&reference.back()==12345);
     }
   }
@@ -82,6 +131,8 @@ int main(int argc,char**argv){
     args = ["g++", "-std=c++17", "-O2"]
     if request.param:
         args.append("-DUSE_ESP_AUDIO_STACK_MIC_DOWNMIX")
+    if request.param == "wake":
+        args.append("-DUSE_ESP_AUDIO_STACK_WAKE_FILTER")
     result = subprocess.run(
         [*args, str(cpp), "-o", str(executable)], capture_output=True, text=True
     )

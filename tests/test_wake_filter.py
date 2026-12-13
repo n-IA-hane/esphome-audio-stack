@@ -95,6 +95,20 @@ int main(){
  std::memset(r,0,sizeof(r));
  for(int i=0;i<21;i++)assert(f.process(a,b,r,256));
  assert(!f.process(a,b,r,256));
+ int16_t p[512],q[512],ref[512],normal[512],observed[512];
+ for(int i=0;i<512;++i){p[i]=a[i%256];q[i]=b[i%256];ref[i]=2000;normal[i]=i-500;}
+ int written=0;
+ auto emit=[&](const int16_t *data,size_t bytes){
+   assert(bytes==512 && written<=256);
+   std::memcpy(observed+written,data,bytes);written+=256;
+ };
+ assert(!f.process_period(p,q,ref,511,normal,emit)&&written==0);
+ assert(f.process_period(p,q,ref,512,normal,emit)&&written==512);
+ assert(std::memcmp(observed,normal,512)==0);
+ f.reset();
+ assert(!f.process(p,q,ref,256,normal));
+ auto *second=f.process(p+256,q+256,ref+256,256,normal+256);
+ assert(second && std::memcmp(observed+256,second,512)==0);
 }
 """)
     subprocess.run(
@@ -195,6 +209,7 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
         ("tracking", None),
         ("auto", None),
         ("auto_seed", None),
+        ("auto_aec", None),
         ("auto_wrong_port", "dedicated 48 kHz"),
         ("auto_missing_guard", "can_calibrate"),
         ("auto_missing_spectrum", "initial_profile requires"),
@@ -229,9 +244,12 @@ def test_microphone_binding(tmp_path, variant, error):
             "components": ["esp_audio_stack", "esp_afe"],
         }
     ]
-    del doc["esp_aec"]
-    doc["esp_afe"] = {"id": "processor", "mic_num": 2, "se_enabled": True}
-    doc["esp_audio_stack"]["mic_mix"] = "passthrough"
+    if variant == "auto_aec":
+        doc["external_components"][0]["components"] = ["esp_audio_stack", "esp_aec"]
+    else:
+        del doc["esp_aec"]
+        doc["esp_afe"] = {"id": "processor", "mic_num": 2, "se_enabled": True}
+        doc["esp_audio_stack"]["mic_mix"] = "passthrough"
     if variant != "default":
         profile = {
             "source": "focused" if variant == "self" else "mic",
@@ -315,7 +333,7 @@ def test_microphone_binding(tmp_path, variant, error):
         defines = (tmp_path / "build/src/esphome/core/defines.h").read_text()
         assert ("USE_ESP_AUDIO_STACK_WAKE_CALIBRATION" in defines) == auto
         assert ("->configure_calibration(" in main) == auto
-        assert ("->configure_uncalibrated(" in main) == (variant == "auto")
+        assert ("->configure_uncalibrated(" in main) == (variant in ("auto", "auto_aec"))
         assert ("->set_output_limit(32)" in main) == (variant == "spectrum")
 
 
