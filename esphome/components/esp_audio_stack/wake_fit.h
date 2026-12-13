@@ -11,7 +11,7 @@
 #include <cstring>
 #include <new>
 
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4)
 #include "dl_rfft.h"
 #include "esp_heap_caps.h"
 #endif
@@ -268,7 +268,7 @@ class WakeFit {
   // Private to one validation pass. Cancellation and every error path
   // release the handle without touching the realtime filter's FFT.
   struct Transform {
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4)
     dl_fft_f32_t *handle{nullptr};
     ~Transform() {
       if (handle) dl_rfft_f32_deinit(handle);
@@ -277,7 +277,7 @@ class WakeFit {
   };
 
   void init_fft_([[maybe_unused]] Transform &fft) {
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4)
     fft.handle = dl_rfft_f32_init(BLOCK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #endif
     std::memset(spectra_, 0, sizeof(spectra_));
@@ -295,7 +295,7 @@ class WakeFit {
     const auto sample = [&](size_t i) {
       return window_[i] * (filtered ? filtered_[(pos + i) % BLOCK] : pcm_[1][pos + i]);
     };
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4)
     if (fft.handle) {
       for (size_t i = 0; i < BLOCK; ++i) real_[i] = sample(i);
       if (dl_rfft_f32_run(fft.handle, real_) != ESP_OK) return false;

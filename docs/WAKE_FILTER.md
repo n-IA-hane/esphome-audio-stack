@@ -54,7 +54,7 @@ Mic A + Mic B + speaker reference, sampled together
 
 ## Choose the input for calls and Assist
 
-The detector receives one mono stream. The filter requires an ESP32-S3 with PSRAM, two distinct TDM
+The detector receives one mono stream. The filter requires an ESP32-S3 or ESP32-P4 with PSRAM, two distinct TDM
 microphone slots, a hardware playback reference, a 48 kHz bus and 16 kHz
 output. Enable the `input_pga` and `reference_pga` number controls on the
 same Audio Stack. Use one of the following combinations.
@@ -113,6 +113,16 @@ You can repeat calibration without rebuilding. Repeat it after moving the
 device, changing its enclosure, swapping the microphone order or changing
 the microphone or reference hardware gain. Ordinary listening volume changes
 after calibration do not invalidate the profile.
+
+### Waveshare P4 FULL
+
+On the landscape and portrait FULL presets add `wake_filter` to
+`firmware_features` alongside `voice` and `wake_word`. Both physical
+microphones feed the wake detector separately. The echo reference remains
+separate and Assist and VoIP receive the processed microphone average.
+Run calibration on the actual device. Coefficients from an S3 or another
+enclosure cannot describe the P4 speaker and microphone geometry. P4
+support is experimental and needs acoustic qualification.
 
 ### Controls and status
 
@@ -228,7 +238,9 @@ when the reference is quiet, the gains differ from calibration, the first
 filter frame is priming, or the required planar layout is unavailable.
 The detector keeps its own history. Check missed words and false wakes
 with the same playback, including transitions into and out of playback.
-The filter uses ESP-DSP assembly on the S3 and fixed scratch storage.
+The filter uses fixed scratch storage and ESP-DSP kernels. On the S3 it
+uses the AES3 FIR. On the P4 it uses FIRD with a factor of one to retain
+the original rate and select the optimized ARP4 path when available.
 Only explicit calibration starts a temporary worker. Removing the second
 entry and reconnecting the detector to the original microphone excludes the
 filter at compile time.

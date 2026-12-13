@@ -5,7 +5,7 @@ import math
 import esphome.codegen as cg
 from esphome.components import microphone, speaker
 from esphome.components.esp32 import add_idf_component, get_esp32_variant
-from esphome.components.esp32.const import VARIANT_ESP32S3
+from esphome.components.esp32.const import VARIANT_ESP32P4, VARIANT_ESP32S3
 import esphome.final_validate as fv
 import esphome.config_validation as cv
 from esphome.core import CORE
@@ -138,8 +138,8 @@ def _validate_wake_filter(config, full):
         raise cv.Invalid(
             "mic_balance or max_gain requires a calibrated residual spectrum"
         )
-    if get_esp32_variant() != VARIANT_ESP32S3:
-        raise cv.Invalid("wake_filter currently requires ESP32-S3")
+    if get_esp32_variant() not in (VARIANT_ESP32S3, VARIANT_ESP32P4):
+        raise cv.Invalid("wake_filter requires ESP32-S3 or ESP32-P4")
 
     def entries(key):
         value = full.get(key, [])

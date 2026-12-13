@@ -151,8 +151,8 @@ class WakeFilter
           if (!highpass_(a + base, delay_a_ + 47, state_[0]))
         return fail_();
       if (!highpass_(ref + base, delay_r_ + 36, state_[1]) || !highpass_(b + base, tmp_, state_[2]) ||
-          dsps_fir_f32_aes3(&mic_fir_, tmp_, estimate_, BLOCK) != ESP_OK ||
-          dsps_fir_f32_aes3(&ref_fir_, delay_r_, tmp_, BLOCK) != ESP_OK)
+          !run_fir_(&mic_fir_, tmp_, estimate_) ||
+          !run_fir_(&ref_fir_, delay_r_, tmp_))
         return fail_();
       for (size_t j = 0; j < BLOCK; j++) {
         estimate_[j] += tmp_[j];
@@ -160,7 +160,7 @@ class WakeFilter
         input_[j] = v * std::abs(v) * (1.0f / 4096.0f);
       }
       if (dsps_biquad_f32(input_, delay_d_ + 24, BLOCK, hp1_, state_[3]) != ESP_OK ||
-          dsps_fir_f32_aes3(&distortion_fir_, delay_d_, tmp_, BLOCK) != ESP_OK)
+          !run_fir_(&distortion_fir_, delay_d_, tmp_))
         return fail_();
       for (size_t j = 0; j < BLOCK; j++) input_[j] = delay_a_[j] - (estimate_[j] + tmp_[j]);
       // Histories are shorter than one block. The copies never overlap.
@@ -192,6 +192,24 @@ class WakeFilter
 
  protected:
   static constexpr size_t FRAME = 256, BLOCK = 64;
+  // The P4 has an optimized decimating FIR. A factor of one keeps the
+  // original rate and coefficient order. It returns samples, not esp_err_t.
+  static int init_fir_(fir_f32_t *fir, float *taps, float *history, int length) {
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+    return dsps_fird_init_f32(fir, taps, history, length, 1);
+#else
+    return dsps_fir_init_f32(fir, taps, history, length);
+#endif
+  }
+
+  static bool run_fir_(fir_f32_t *fir, float *input, float *output) {
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+    return dsps_fird_f32(fir, input, output, BLOCK) == BLOCK;
+#else
+    return dsps_fir_f32_aes3(fir, input, output, BLOCK) == ESP_OK;
+#endif
+  }
+
   bool highpass_(const int16_t *src, float *dst, float *state) {
     for (size_t i = 0; i < BLOCK; i++) input_[i] = src[i];
     return dsps_biquad_f32(input_, dst, BLOCK, hp1_, state) == ESP_OK;
@@ -214,9 +232,9 @@ class WakeFilter
     std::memset(delay_d_, 0, sizeof(delay_d_));
     std::memset(delay_a_, 0, sizeof(delay_a_));
     std::memset(delay_r_, 0, sizeof(delay_r_));
-    return dsps_fir_init_f32(&distortion_fir_, weights_ + 160, history_d_, 48) == ESP_OK &&
-           dsps_fir_init_f32(&mic_fir_, weights_, history_b_, 96) == ESP_OK &&
-           dsps_fir_init_f32(&ref_fir_, weights_ + 96, history_r_, 64) == ESP_OK;
+    return init_fir_(&distortion_fir_, weights_ + 160, history_d_, 48) == ESP_OK &&
+           init_fir_(&mic_fir_, weights_, history_b_, 96) == ESP_OK &&
+           init_fir_(&ref_fir_, weights_ + 96, history_r_, 64) == ESP_OK;
   }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
   std::atomic<uint32_t> frames_{}, time_{}, max_{};
@@ -230,7 +248,14 @@ class WakeFilter
   // ESP-DSP requires 16-byte alignment and four extra floats per delay line.
   alignas(16) float weights_[208], history_b_[100], history_r_[68], history_d_[52], state_[5][4];
   // The Xtensa biquad prefetches one extra float at the end of the last iteration.
-  alignas(16) float input_[BLOCK + 4]{}, tmp_[BLOCK], estimate_[BLOCK];
+  // The P4 FIRD kernel preloads one more input. Both delay lines already
+  // include history beyond BLOCK. Pad the temporary input as well.
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+  static constexpr size_t FIR_PAD = 4;
+#else
+  static constexpr size_t FIR_PAD = 0;
+#endif
+  alignas(16) float input_[BLOCK + 4]{}, tmp_[BLOCK + FIR_PAD]{}, estimate_[BLOCK];
   // Estimate a[t] from b[t-48..t+47] and ref[t-52..t+11].
   alignas(16) float delay_a_[47 + BLOCK], delay_r_[36 + BLOCK], delay_d_[24 + BLOCK];
   int16_t output_[FRAME];

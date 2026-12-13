@@ -25,7 +25,7 @@ For example, while the device plays music or a spoken reply:
 - **A VoIP call** sends processed microphone audio to the other party, reducing
   the echo of their voice returning through your speaker and microphone.
 
-**Wake words during playback.** On an ESP32-S3 with two TDM microphones
+**Wake words during playback.** On an ESP32-S3 or ESP32-P4 with two TDM microphones
 and a hardware playback reference, the optional [wake filter](docs/WAKE_FILTER.md)
 uses both channels before averaging and sends one mono signal to Micro
 Wake Word. Assist and calls keep the existing processed microphone. The [calibration guide](docs/WAKE_FILTER.md#calibrate-on-the-device)
