@@ -84,7 +84,7 @@ class WakeResidual {
     float &avg = smooth_[bin];
     avg = first_ ? echo : avg + .33f * (echo - avg);
     const float floor = std::max(16.f, .5f * (echo + avg));
-    return std::max(.15f, std::sqrt(power / (power + 4.f * floor)));
+    return std::max(.15f, power / (power + 4.f * floor));
   }
   alignas(16) float fft_data_[N], ambient_[N], window_[N], prev_[HOP], tail_[HOP], smooth_[HOP + 1];
   int16_t raw_[N + LAG];

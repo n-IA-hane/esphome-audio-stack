@@ -323,7 +323,7 @@ int main(){
  s->clear();std::fill_n(profile,129,1.f);
  std::fill_n(mic,256,10000);std::fill_n(s->frame,256,10000.f);
  assert(s->render(mic,out)&&s->render(mic,out)&&s->render(mic,out));
- assert(out[192]>4200 && out[192]<5000);
+ assert(out[192]>1800 && out[192]<2400);
  fail_run=true;assert(!s->render(mic,out));
  WakeResidual::destroy(s);
 }
