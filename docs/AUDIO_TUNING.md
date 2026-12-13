@@ -708,3 +708,21 @@ validated on the actual hardware.
 
 The capture taps and microphone averaging use Audio Stack's existing multi-rate
 I2S/codec owner and the existing AEC/AFE backends.
+
+## Optional NSNet on telephone transmit
+
+The coordinated ESPHome VoIP Stack supports `tx_noise_suppression: nsnet2`
+or `tx_noise_suppression: nsnet3` on the phone's outgoing microphone.
+Both use 16 kHz mono PCM. Omit the option for the ordinary microphone.
+Audio Stack supplies the model loader and fixed-size adapter. The phone
+owns its lifetime and runs it on its existing sender task. No separate
+model partition is required. This feature is independent of the WebRTC
+noise suppression switch in AFE. Avoid stacking the two noise filters.
+
+In a controlled S3 comparison, applying NSNet2 after averaging the two
+microphones took about 8.4 ms per 32 ms hop. Estimating a shared mask
+from one microphone, applying it to both and averaging afterwards took
+about 9.5 ms. A fixed reference sometimes improved the result when it
+was the cleaner microphone, but made it worse when the noise moved.
+The call option uses mono processing. The wake filter continues to
+use the separate microphone signals when selected.
