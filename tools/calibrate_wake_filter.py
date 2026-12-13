@@ -108,6 +108,15 @@ def fit(data):
     return weights.tolist()
 
 
+def microphone_balance(data):
+    """Estimate the relative microphone sensitivity during local playback."""
+    a, b, _ = _validated(data).T
+    ratio = float(np.linalg.norm(a) / np.linalg.norm(b))
+    if not 0.1 <= ratio <= 10:
+        raise ValueError("Check the two microphone gains before calibrating")
+    return ratio
+
+
 def residual_spectrum(data, weights):
     """Estimate leakage power from a separate take at the same gains."""
     data = _validated(data)
@@ -147,7 +156,14 @@ def main():
         type=Path,
         help="Second playback-only capture for optional spectral suppression",
     )
+    parser.add_argument(
+        "--track",
+        action="store_true",
+        help="Track microphone balance and residual echo across frequency bands",
+    )
     args = parser.parse_args()
+    if args.track and not args.residual_folder:
+        parser.error("--track needs --residual-folder")
     if len(set(args.slots)) != 3 or not all(0 <= s < 16 for s in args.slots):
         parser.error("Provide three different physical TDM slots")
     gains = (*range(0, 31, 3), 34.5, 36, 37.5)
@@ -163,9 +179,10 @@ def main():
     if args.residual_folder:
         if args.residual_folder.resolve() == args.folder.resolve():
             parser.error("Use an independent second recording for residual calibration")
-        profile["residual"] = residual_spectrum(
-            read_capture(args.residual_folder), weights
-        )
+        second = read_capture(args.residual_folder)
+        profile["residual"] = residual_spectrum(second, weights)
+        if args.track:
+            profile["mic_balance"] = microphone_balance(second)
     print(json.dumps(profile, allow_nan=False))
 
 

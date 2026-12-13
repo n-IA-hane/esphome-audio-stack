@@ -79,6 +79,7 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(WakeFilter),
         cv.GenerateID("residual_id"): cv.declare_id(cg.float_),
         cv.GenerateID("weights_id"): cv.declare_id(cg.float_),
+        cv.Optional("max_gain", default=1): cv.int_range(min=1, max=32),
         cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
         cv.Required("calibration"): cv.Schema(
             {
@@ -91,6 +92,7 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
                 cv.Required("reference_gain_db"): cv.one_of(
                     *range(0, 31, 3), 34.5, 36, 37.5, float=True
                 ),
+                cv.Optional("mic_balance"): cv.float_range(min=0.1, max=10),
                 cv.Optional("residual"): cv.All(
                     cv.ensure_list(cv.float_range(min=0, max=100)),
                     cv.Length(min=129, max=129),
@@ -109,6 +111,12 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
 
 def _validate_wake_filter(config, full):
     profile = config[WAKE_FILTER]
+    if (
+        profile["max_gain"] != 1 or "mic_balance" in profile["calibration"]
+    ) and "residual" not in profile["calibration"]:
+        raise cv.Invalid(
+            "mic_balance or max_gain requires a calibrated residual spectrum"
+        )
     if get_esp32_variant() != VARIANT_ESP32S3:
         raise cv.Invalid("wake_filter currently requires ESP32-S3")
 
@@ -203,4 +211,8 @@ async def to_code(config):
                 profile["residual_id"], cal["residual"], align=16
             )
             cg.add(filt.set_residual_profile(spectrum))
+            cg.add(filt.set_output_limit(profile["max_gain"]))
+            if "mic_balance" in cal:
+                cg.add_define("USE_ESP_AUDIO_STACK_WAKE_TRACKING")
+                cg.add(filt.set_balance(cal["mic_balance"]))
         cg.add(parent.set_wake_filter(filt))

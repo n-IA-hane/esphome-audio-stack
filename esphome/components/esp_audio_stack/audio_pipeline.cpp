@@ -1591,7 +1591,8 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
             ctx.processor_mic_channels == 2 && ctx.input_frame_size == ctx.current_output_frame_size &&
             ctx.output_buffer == ctx.aec_output && ctx.mic_gain_q31 == INT32_MAX && ctx.mic_gain_boost_q16 == 65536 &&
             this->get_hardware_gain(false) == filter->gain() && this->get_hardware_gain(true) == filter->reference_gain()) {
-          auto *audio = filter->process(ctx.mic_buffer, ctx.processor_mic_buffer, ctx.spk_ref_buffer, ctx.input_frame_size);
+          auto *audio = filter->process(ctx.mic_buffer, ctx.processor_mic_buffer, ctx.spk_ref_buffer,
+                                        ctx.input_frame_size, ctx.output_buffer);
           if (audio != nullptr) {
             slot.fn(slot.ctx, reinterpret_cast<const uint8_t *>(audio), ctx.current_output_frame_bytes, 0);
             continue;

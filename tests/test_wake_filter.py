@@ -171,8 +171,9 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
     assert model["slots"] == [2, 0, 1] and len(model["weights"]) == 208
     assert model["weights"][45] == pytest.approx(0.6, abs=0.01)
     assert model["weights"][129] == pytest.approx(-0.25, abs=0.01)
-    from tools.calibrate_wake_filter import residual_spectrum
+    from tools.calibrate_wake_filter import residual_spectrum, microphone_balance
 
+    assert microphone_balance(read_capture(tmp_path)) == pytest.approx(0.65, abs=0.015)
     leakage = residual_spectrum(read_capture(tmp_path), model["weights"])
     assert len(leakage) == 129 and all(0 <= v <= 100 for v in leakage)
     with pytest.raises(ValueError, match="208"):
@@ -191,7 +192,11 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
         ("default", None),
         ("filtered", None),
         ("spectrum", None),
+        ("tracking", None),
+        ("boost_without_bins", "residual spectrum"),
         ("bad_bins", "residual spectrum"),
+        ("boost_without_spectrum", "max_gain requires"),
+        ("gain_out_of_range", "at most 32"),
         ("swapped", "slot order"),
         ("self", "ordinary microphone"),
         ("wrong_gain", "reference_pga"),
@@ -232,7 +237,11 @@ def test_microphone_binding(tmp_path, variant, error):
                 "reference_gain_db": 37.5,
             },
         }
-        if variant in ("spectrum", "bad_bins"):
+        if variant in ("spectrum", "boost_without_spectrum", "gain_out_of_range"):
+            profile["max_gain"] = 33 if variant == "gain_out_of_range" else 32
+        if variant in ("tracking", "boost_without_bins"):
+            profile["calibration"]["mic_balance"] = 0.7
+        if variant in ("spectrum", "tracking", "bad_bins"):
             profile["calibration"]["residual"] = [
                 0.0 if variant == "bad_bins" else 0.001
             ] * 129
@@ -259,16 +268,22 @@ def test_microphone_binding(tmp_path, variant, error):
         assert result.returncode == 0, result.stdout + result.stderr
         main = (tmp_path / "build/src/main.cpp").read_text()
         assert ("audio_bus->set_wake_filter(" in main) == (
-            variant in ("filtered", "spectrum")
+            variant in ("filtered", "spectrum", "tracking")
         )
-        assert ("->set_residual_profile(" in main) == (variant == "spectrum")
+        assert ("->set_residual_profile(" in main) == (
+            variant in ("spectrum", "tracking")
+        )
+        assert ("->set_balance(" in main) == (variant == "tracking")
+        assert ("->set_output_limit(32)" in main) == (variant == "spectrum")
 
 
-def test_spectral_fallback_overlap_and_gain(tmp_path):
+@pytest.mark.parametrize("tracking", [False, True])
+def test_spectral_fallback_overlap_and_gain(tmp_path, tracking):
     """Independent real DFT with the packed DC/Nyquist layout from dl_fft."""
     (tmp_path / "esphome/core").mkdir(parents=True)
     (tmp_path / "esphome/core/defines.h").write_text(
         "#define USE_ESP_AUDIO_STACK_WAKE_SPECTRUM\n"
+        + ("#define USE_ESP_AUDIO_STACK_WAKE_TRACKING\n" if tracking else "")
     )
     (tmp_path / "esp_heap_caps.h").write_text("""
 #include <cstdlib>
@@ -309,6 +324,14 @@ inline int dl_irfft_f32_run(dl_fft_f32_t*,float *x){
 #include "wake_residual.h"
 using esphome::esp_audio_stack::WakeResidual;
 int main(){
+ esphome::esp_audio_stack::WakeLevel level;
+ float weak[3]={10,-20,32}, strong[3]={-32768,32767,5000};int16_t block[3];
+ level.convert(weak,block,3,true);assert(block[2]==32);
+ level.set_limit(32);level.convert(weak,block,3,true);assert(block[2]==1024);
+ level.convert(strong,block,3,true);
+ assert(block[0]==-24576 && block[1]>24570 && block[1]<24576);
+ level.convert(weak,block,3,true);assert(block[2]>=24 && block[2]<=25);
+ level.reset();level.convert(weak,block,3,false);assert(block[2]==256);
  float profile[129]{};
  fail_init=true;assert(!WakeResidual::create(profile));fail_init=false;
  auto *s=WakeResidual::create(profile);
@@ -321,9 +344,31 @@ int main(){
  assert(std::abs(out[0]-12000)<4 && std::abs(out[1]+9000)<4);
  assert(std::abs(out[255])<4);
  s->clear();std::fill_n(profile,129,1.f);
- std::fill_n(mic,256,10000);std::fill_n(s->frame,256,10000.f);
- assert(s->render(mic,out)&&s->render(mic,out)&&s->render(mic,out));
+ std::fill_n(mic,256,10000);
+ // render consumes the input in place. Supply a fresh constant block each hop pair.
+ for(int i=0;i<3;i++){std::fill_n(s->frame,256,10000.f);assert(s->render(mic,out));}
  assert(out[192]>1800 && out[192]<2400);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+ int16_t left[256],right[256],reference[256]{};
+ std::fill_n(left,256,2000);std::fill_n(right,256,1000);
+ s->clear();s->track(left,right,reference,1.f);
+ assert(s->scale(255)==1.f);
+ s->track(left,right,right,1.f);
+ assert(s->scale(0)==1.f && std::abs(s->scale(255)-.9f)<.001f);
+ s->clear();s->track(right,left,right,1.f);
+ assert(std::abs(s->scale(255)-1.1f)<.001f);
+ s->clear();assert(s->scale(255)==1.f);
+ // With a coherent delayed sinusoid, the previous spectrum predicts the echo.
+ std::fill_n(profile,129,0.f);
+ for(int j=0;j<256;j++)mic[j]=int16_t(12000*std::sin(2*M_PI*16*j/256));
+ // The first window is only half full. Check both the initial transient
+ // and convergence after 64 hops (0.92^64 leaves under 0.5% initial weight).
+ for(int i=0;i<32;++i){
+   for(int j=0;j<256;j++)s->frame[j]=.20f*mic[(j+256-47)%256];
+   assert(s->render(mic,out));
+ }
+ for(int j=0;j<256;++j)assert(std::abs(out[j])<50);
+#endif
  fail_run=true;assert(!s->render(mic,out));
  WakeResidual::destroy(s);
 }

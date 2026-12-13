@@ -13,6 +13,35 @@
 
 namespace esphome::esp_audio_stack {
 
+// Keep weak speech above PCM quantization noise. Bound amplification by the
+// peak of this whole frame before converting to the model's 16-bit stream.
+// A large sample limits the current frame immediately. Recover slowly so the
+// level does not jump during consonants or brief gaps.
+class WakeLevel {
+ public:
+  void set_limit(float limit) {
+    limit_ = limit;
+    reset();
+  }
+  void reset() { gain_ = limit_; }
+  bool enabled() const { return limit_ > 1.f; }
+  template <typename Sample>
+  void convert(const Sample *src, int16_t *dst, size_t count, bool playback) {
+    const float limit = playback ? limit_ : std::min(limit_, 8.f);
+    float peak = 0.f;
+    if (enabled()) {
+      for (size_t i = 0; i < count; i++) peak = std::max(peak, std::abs(static_cast<float>(src[i])));
+      gain_ = std::min(limit, gain_ * 1.04f);
+      if (peak * gain_ > 24576.f) gain_ = 24576.f / peak;
+    }
+    for (size_t i = 0; i < count; i++)
+      dst[i] = static_cast<int16_t>(std::clamp(static_cast<float>(src[i]) * gain_, -32768.f, 32767.f));
+  }
+
+ private:
+  float limit_{1.f}, gain_{1.f};
+};
+
 // Weighted overlap-add with a sine window. Two 128-sample hops fit one
 // hardware period. The predictor and the acoustic reference are aligned
 // before measuring the remaining playback power in each frequency bin.
@@ -40,13 +69,39 @@ class WakeResidual {
     heap_caps_free(s);
   }
 
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+  // Track only during strong playback. Keep gain changes continuous between
+  // blocks and bounded to 10 percent of the calibrated sensitivity.
+  void track(const int16_t *a, const int16_t *b, const int16_t *ref, float balance) {
+    float pa = 0, pb = 0, pr = 0;
+    for (size_t i = 0; i < N; ++i) {
+      pa += float(a[i]) * a[i];
+      pb += float(b[i]) * b[i];
+      pr += float(ref[i]) * ref[i];
+    }
+    start_scale_ = scale_;
+    constexpr float minimum = 320.f * 320.f * N;
+    if (pr > minimum && pa > minimum && pb > minimum) {
+      energy_a_ += .08f * (pa - energy_a_);
+      energy_b_ += .08f * (pb - energy_b_);
+      scale_ = std::clamp(balance * std::sqrt(energy_b_ / energy_a_), .9f, 1.1f);
+    }
+    step_ = (scale_ - start_scale_) / (N - 1);
+  }
+  float scale(size_t i) const { return start_scale_ + float(i) * step_; }
+#endif
   void clear() {
     std::memset(prev_, 0, sizeof(prev_));
     std::memset(raw_, 0, sizeof(raw_));
     std::memset(tail_, 0, sizeof(tail_));
     first_ = true;
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+    energy_a_ = energy_b_ = step_ = 0;
+    start_scale_ = scale_ = 1;
+#endif
   }
   float frame[N];
+  WakeLevel level;
   bool render(const int16_t *monitor, int16_t *output) {
     for (size_t base = 0; base < N; base += HOP) {
       std::memcpy(raw_ + HOP + LAG, monitor + base, HOP * sizeof(int16_t));
@@ -62,7 +117,11 @@ class WakeResidual {
       fft_data_[0] *= gain_(0, fft_data_[0] * fft_data_[0], ambient_[0] * ambient_[0]);
       fft_data_[1] *= gain_(HOP, fft_data_[1] * fft_data_[1], ambient_[1] * ambient_[1]);
       for (size_t i = 2; i < N; i += 2) {
-        float g = gain_(i / 2, power_(fft_data_ + i), power_(ambient_ + i));
+        const float playback = power_(ambient_ + i);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+        subtract_(i, playback);
+#endif
+        float g = gain_(i / 2, power_(fft_data_ + i), playback);
         fft_data_[i] *= g;
         fft_data_[i + 1] *= g;
       }
@@ -70,10 +129,11 @@ class WakeResidual {
       if (dl_irfft_f32_run(fft_, fft_data_) != ESP_OK) return false;
       for (size_t i = 0; i < HOP; i++) {
         float sample = tail_[i] + fft_data_[i] * window_[i];
-        output[base + i] = static_cast<int16_t>(std::clamp(sample, -32768.f, 32767.f));
+        frame[base + i] = sample;
         tail_[i] = fft_data_[HOP + i] * window_[HOP + i];
       }
     }
+    level.convert(frame, output, N, true);
     return true;
   }
 
@@ -88,6 +148,36 @@ class WakeResidual {
   }
   alignas(16) float fft_data_[N], ambient_[N], window_[N], prev_[HOP], tail_[HOP], smooth_[HOP + 1];
   int16_t raw_[N + LAG];
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+  // Complex least-squares estimate of residual leakage. Predict with the
+  // previous hop before learning from the current one. The norm bound limits
+  // cancellation of speech also heard by the monitor microphone.
+  struct Bin {
+    float real, imag, power;
+  };
+  Bin bins_[HOP - 1];
+  float energy_a_{}, energy_b_{}, scale_{1}, start_scale_{1}, step_{};
+  void subtract_(size_t i, float power) {
+    auto &bin = bins_[i / 2 - 1];
+    float x = fft_data_[i], y = fft_data_[i + 1], a = ambient_[i], b = ambient_[i + 1];
+    if (!first_) {
+      float denom = bin.power + 20000.f;
+      const float mag = bin.real * bin.real + bin.imag * bin.imag;
+      if (mag > 0.09f * denom * denom) denom = std::sqrt(mag) / .3f;
+      const float inv = 1.f / denom;
+      fft_data_[i] -= (bin.real * a - bin.imag * b) * inv;
+      fft_data_[i + 1] -= (bin.real * b + bin.imag * a) * inv;
+    }
+    float re = x * a + y * b, im = y * a - x * b;
+    if (first_)
+      bin = {re, im, power};
+    else {
+      bin.real += .08f * (re - bin.real);
+      bin.imag += .08f * (im - bin.imag);
+      bin.power += .08f * (power - bin.power);
+    }
+  }
+#endif
   const float *leakage_{};
   dl_fft_f32_t *fft_{};
   bool first_{true};

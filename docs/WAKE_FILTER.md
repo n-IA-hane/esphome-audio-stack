@@ -96,3 +96,47 @@ The extra stage uses the existing Espressif DL FFT library and a PSRAM
 workspace allocated once at setup. If that allocation fails, the microphone
 keeps the spatial predictor alone. Omitting `--residual-folder` leaves the
 extra stage out of the build.
+
+## Optional gain for weak wake words
+
+With a residual spectrum, the wake microphone accepts `max_gain` from 1
+through 32. The default is 1. This is a linear multiplier for the wake
+detector only. It leaves the speaker volume, analog gain, AFE output for
+other clients and wake model threshold unchanged.
+
+```yaml
+wake_filter:
+  source: mic_afe
+  calibration: !include wake.json
+  max_gain: 8
+```
+
+The filter measures the peak over the current 256 samples before converting
+the residual to PCM16. When gain is enabled it limits the entire block to
+75% of digital full scale and recovers by at most 4% per block. In quiet
+conditions it uses the standard AFE signal with at most 8x gain. If the
+calibration no longer matches the device or the spectral workspace is
+unavailable, the microphone falls back to the original audio without this
+gain stage.
+
+Check weak and loud voices and run a playback-only control. Higher gain can
+also bring background voices above the detector's sensitivity floor. Use
+a source gain factor of 1 in Micro Wake Word to avoid a second gain stage.
+
+## Optional tracking during playback
+
+Add `--track` to the calibration command with `--residual-folder` to store
+the ratio of the two microphone RMS levels in `mic_balance`. Use a second
+take with the same speaker volume, microphone gains and physical layout.
+A ratio measured with nearby speech can bias this estimate.
+
+This mode corrects slow changes in relative microphone sensitivity when
+the loudspeaker reference and both microphones have sufficient energy.
+The correction is limited to 10% and moves continuously across each input
+block. A second estimate tracks the coherent part of the remaining leakage
+using the previous frequency-domain observations. It limits the magnitude of
+the complex transfer coefficient to 0.3. It reuses the existing transforms.
+
+Check multiple playback levels and different voices. An improvement on
+recordings used for calibration is insufficient evidence of better detection.
+Remove `--track` and regenerate the profile to disable both adjustments.

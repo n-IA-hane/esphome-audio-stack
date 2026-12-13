@@ -34,6 +34,12 @@ class WakeFilter {
   }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
   void set_residual_profile(const float *leakage) { residual_ = WakeResidual::create(leakage); }
+  void set_output_limit(float limit) {
+    if (residual_) residual_->level.set_limit(limit);
+  }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+  void set_balance(float value) { balance_ = value; }
+#endif
   bool has_spectrum() const { return residual_ != nullptr; }
   ~WakeFilter() { WakeResidual::destroy(residual_); }
 #endif
@@ -49,10 +55,14 @@ class WakeFilter {
   void reset() {
     active_ = false;
     hold_ = 0;
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+    if (residual_) residual_->level.reset();
+#endif
   }
 
   // nullptr selects the regular AFE stream. Never substitute unprocessed PCM.
-  const int16_t *process(const int16_t *a, const int16_t *b, const int16_t *ref, size_t len) {
+  const int16_t *process(const int16_t *a, const int16_t *b, const int16_t *ref, size_t len,
+                         const int16_t *normal = nullptr) {
     if (!a || !b || !ref || len != FRAME) {
       reset();
       return nullptr;
@@ -65,7 +75,15 @@ class WakeFilter {
     else if (hold_ > 0)
       --hold_;
     if (!hold_) {
-      reset();
+      active_ = false;
+#ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+      if (normal && residual_ && residual_->level.enabled()) {
+        residual_->level.convert(normal, output_, FRAME, false);
+        return output_;
+      }
+#else
+      (void)normal;
+#endif
       return nullptr;
     }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
@@ -75,9 +93,20 @@ class WakeFilter {
       reset();
       return nullptr;
     }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+    if (residual_) residual_->track(a, b, ref, balance_);
+#endif
     for (size_t base = 0; base < len; base += BLOCK) {
-      if (!highpass_(a + base, delay_a_ + 47, state_[0]) || !highpass_(ref + base, delay_r_ + 36, state_[1]) ||
-          !highpass_(b + base, tmp_, state_[2]) || dsps_fir_f32_aes3(&mic_fir_, tmp_, estimate_, BLOCK) != ESP_OK ||
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+      if (residual_) {
+        for (size_t j = 0; j < BLOCK; j++) input_[j] = float(a[base + j]) * residual_->scale(base + j);
+        if (dsps_biquad_f32(input_, delay_a_ + 47, BLOCK, hp1_, state_[0]) != ESP_OK) return fail_();
+      } else
+#endif
+          if (!highpass_(a + base, delay_a_ + 47, state_[0]))
+        return fail_();
+      if (!highpass_(ref + base, delay_r_ + 36, state_[1]) || !highpass_(b + base, tmp_, state_[2]) ||
+          dsps_fir_f32_aes3(&mic_fir_, tmp_, estimate_, BLOCK) != ESP_OK ||
           dsps_fir_f32_aes3(&ref_fir_, delay_r_, tmp_, BLOCK) != ESP_OK)
         return fail_();
       for (size_t j = 0; j < BLOCK; j++) {
@@ -127,6 +156,9 @@ class WakeFilter {
     return nullptr;
   }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
+#ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
+  float balance_{1.f};
+#endif
   WakeResidual *residual_{nullptr};
 #endif
   bool initialize_() {
