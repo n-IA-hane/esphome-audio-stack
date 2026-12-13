@@ -1578,6 +1578,29 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
   for (size_t i = 0; i < this->mic_callback_count_; i++) {
     const auto &slot = this->mic_callbacks_[i];
     if (slot.fn != nullptr) {
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+      auto *filter = this->wake_filter_;
+      if (filter != nullptr && filter->owns(slot.ctx)) {
+        // The calibrated output belongs exclusively to this microphone. Never
+        // change the AFE frame shared by Assist, calls and other listeners.
+        if (filter->muted()) {
+          filter->reset();
+          continue;
+        }
+        if (ctx.use_tdm_ref && ctx.processor_ready && ctx.processor_planar_input &&
+            ctx.processor_mic_channels == 2 && ctx.input_frame_size == ctx.current_output_frame_size &&
+            ctx.output_buffer == ctx.aec_output && ctx.mic_gain_q31 == INT32_MAX && ctx.mic_gain_boost_q16 == 65536 &&
+            this->get_hardware_gain(false) == filter->gain() && this->get_hardware_gain(true) == filter->reference_gain()) {
+          auto *audio = filter->process(ctx.mic_buffer, ctx.processor_mic_buffer, ctx.spk_ref_buffer, ctx.input_frame_size);
+          if (audio != nullptr) {
+            slot.fn(slot.ctx, reinterpret_cast<const uint8_t *>(audio), ctx.current_output_frame_bytes, 0);
+            continue;
+          }
+        } else {
+          filter->reset();
+        }
+      }
+#endif
       slot.fn(slot.ctx, (const uint8_t *) ctx.output_buffer, ctx.current_output_frame_bytes,
               ctx.output_capture_time_us);
     }

@@ -42,6 +42,9 @@
 
 #include "audio_core_processor.h"
 #include "audio_capture_observer.h"
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+#include "wake_filter.h"
+#endif
 
 namespace esphome::esp_audio_stack {
 
@@ -401,6 +404,10 @@ class ESPAudioStack final : public Component {
       return -120.0f;
     return this->tdm_slot_level_dbfs_[slot].load(std::memory_order_relaxed);
   }
+#endif
+
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+  void set_wake_filter(WakeFilter *filter) { this->wake_filter_ = filter; }
 #endif
 
   // Microphone interface
@@ -1024,6 +1031,9 @@ class ESPAudioStack final : public Component {
   DcBlockerState dc_secondary_;
 
   // Mic data callbacks
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+  WakeFilter *wake_filter_{nullptr};
+#endif
   MicCallbackSlot mic_callbacks_[MAX_LISTENERS]{};  // Post-processor stream for MWW, VA, call components
   size_t mic_callback_count_{0};
 

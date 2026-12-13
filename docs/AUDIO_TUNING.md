@@ -178,6 +178,10 @@ Feedback represents its actual tap point and may exclude distortion generated
 later by the amplifier. Record a qualified operating range per board when no
 further correction is demonstrated; never silently clamp the user's Master.
 
+For ESP32-S3 dual TDM playback experiments, see the
+[calibrated wake-word microphone](WAKE_FILTER.md). It uses the two synchronized
+input taps described below for offline calibration.
+
 ## 3. Record what each stage actually receives
 
 Add `esp_audio_capture` to the same external component source as Audio Stack:

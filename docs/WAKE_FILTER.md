@@ -1,0 +1,73 @@
+# Experimental spatial filter for Micro Wake Word
+
+This opt-in path estimates local loudspeaker leakage using both microphones
+and the electrical playback reference. It runs only for a separate ESPHome
+microphone assigned to Micro Wake Word. Keep Voice Assistant and call audio
+on the original AFE microphone. The two microphones share the Audio Stack
+bus and a single wake-word detector.
+
+This is an acoustic calibration for one installation. Results depend on
+placement, enclosure, gain, playback and speech. Do not copy coefficients
+between boards. Check ordinary speech as well as loudspeaker playback before
+using a calibration. A gain that improves playback recognition may make
+quiet speech harder to hear.
+
+## Make a calibration
+
+Use an ESP32-S3 with two independent TDM microphones, hardware reference,
+48 kHz input, 16 kHz output and dual-microphone AFE. Select passthrough,
+enable the input and reference PGA number controls, and note the applied
+gains and ordered slots. The ordinary AFE must work first.
+
+1. With the wake filter absent, follow the [PCM capture guide](AUDIO_TUNING.md#3-record-what-each-stage-actually-receives).
+   Capture `processor_input` and `reference` together for 7 to 15 seconds.
+   Play a representative spoken program at the intended volume. Keep the
+   room quiet. A nearby talker can become part of the fitted leakage path.
+2. Run the calibration tool locally with Python and NumPy. Substitute the
+   two microphone slots, reference slot and actual hardware gains. This
+   example uses an ES7210 board with microphone slot 2 first.
+3. Disable capture and test input. Build with the generated file beside
+   the device YAML. Keep the PCM and calibration private.
+
+```sh
+python tools/calibrate_wake_filter.py captures/playback \
+  --slots 2 0 1 --mic-gain-db 12 --reference-gain-db 37.5 > wake.json
+```
+
+The tool checks capture continuity, alignment, signal level and clipping.
+It uses up to 30 seconds. It fits 96 coefficients for the second microphone
+and 64 for the reference, plus 48 for level-dependent distortion. The prediction uses up to 47 future samples of the
+other microphone, so the estimate is delayed by 47 samples (2.94 ms).
+This is filter delay only. Frame collection and wake inference add latency.
+
+## Connect the microphone
+
+Add the second entry to the existing microphone list. Replace `mic_afe`
+with the actual processed microphone ID. Keep the existing wake-word models,
+thresholds and automations.
+
+```yaml
+microphone:
+  - platform: esp_audio_stack
+    id: mic_afe
+  - platform: esp_audio_stack
+    id: mic_wake
+    wake_filter:
+      source: mic_afe
+      calibration: !include wake.json
+
+micro_wake_word:
+  microphone:
+    microphone: mic_wake
+  models:
+    - model: alexa
+```
+
+The wake stream follows the source mute. It uses ordinary AFE output
+when the reference is quiet, the gains differ from calibration, the first
+filter frame is priming, or the required planar layout is unavailable.
+The detector keeps its own history. Check missed words and false wakes
+with the same playback, including transitions into and out of playback.
+The filter uses ESP-DSP assembly on the S3 and fixed scratch storage.
+It creates no extra task. Removing the second entry and reconnecting the
+detector to the original microphone excludes the filter at compile time.

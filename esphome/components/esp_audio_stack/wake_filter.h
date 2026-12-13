@@ -1,0 +1,123 @@
+#pragma once
+#include "esphome/core/defines.h"
+
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "dsps_biquad.h"
+#include "dsps_fir.h"
+#include "esphome/components/microphone/microphone.h"
+
+namespace esphome::esp_audio_stack {
+
+// An optional calibrated, near-end speech estimate for a dedicated wake-word
+// microphone. One audio-task owner. All scratch space is reused across frames.
+class WakeFilter {
+ public:
+  template <typename Mic>
+  void configure(Mic *listener, microphone::Microphone *source, const float *weights, float gain,
+                 float reference_gain) {
+    listener_ = listener;
+    owner_ = listener;
+    source_ = source;
+    gain_ = gain;
+    reference_gain_ = reference_gain;
+    std::memcpy(weights_, weights, sizeof(weights_));
+  }
+  bool owns(void *token) const { return owner_ == token; }
+  bool muted() const { return !listener_->is_running() || listener_->get_mute_state() || source_->get_mute_state(); }
+  float gain() const { return gain_; }
+  float reference_gain() const { return reference_gain_; }
+  void reset() {
+    active_ = false;
+    hold_ = 0;
+  }
+
+  // nullptr selects the regular AFE stream. Never substitute unprocessed PCM.
+  const int16_t *process(const int16_t *a, const int16_t *b, const int16_t *ref, size_t len) {
+    if (!a || !b || !ref || len != FRAME) {
+      reset();
+      return nullptr;
+    }
+    unsigned level = 0;
+    for (size_t j = 0; j < len; j += 4) level += std::abs(int(ref[j]));
+    // About -46 dBFS mean absolute reference, with a 352 ms tail.
+    if (level > FRAME / 4 * 165)
+      hold_ = 22;
+    else if (hold_ > 0)
+      --hold_;
+    if (!hold_) {
+      reset();
+      return nullptr;
+    }
+    if (!active_ && !initialize_()) {
+      reset();
+      return nullptr;
+    }
+    for (size_t base = 0; base < len; base += BLOCK) {
+      if (!highpass_(a + base, delay_a_ + 47, state_[0]) || !highpass_(ref + base, delay_r_ + 36, state_[1]) ||
+          !highpass_(b + base, tmp_, state_[2]) || dsps_fir_f32_aes3(&mic_fir_, tmp_, estimate_, BLOCK) != ESP_OK ||
+          dsps_fir_f32_aes3(&ref_fir_, delay_r_, tmp_, BLOCK) != ESP_OK)
+        return fail_();
+      for (size_t j = 0; j < BLOCK; j++) {
+        estimate_[j] += tmp_[j];
+        const float v = b[base + j];
+        input_[j] = v * std::abs(v) * (1.0f / 4096.0f);
+      }
+      if (dsps_biquad_f32(input_, delay_d_ + 24, BLOCK, hp1_, state_[3]) != ESP_OK ||
+          dsps_fir_f32_aes3(&distortion_fir_, delay_d_, tmp_, BLOCK) != ESP_OK)
+        return fail_();
+      for (size_t j = 0; j < BLOCK; j++) input_[j] = delay_a_[j] - (estimate_[j] + tmp_[j]);
+      // Histories are shorter than one block. The copies never overlap.
+      std::memcpy(delay_d_, delay_d_ + BLOCK, 24 * sizeof(float));
+      std::memcpy(delay_a_, delay_a_ + BLOCK, 47 * sizeof(float));
+      std::memcpy(delay_r_, delay_r_ + BLOCK, 36 * sizeof(float));
+      if (dsps_biquad_f32(input_, tmp_, BLOCK, hp2_, state_[4]) != ESP_OK) return fail_();
+      for (size_t j = 0; j < BLOCK; j++)
+        output_[base + j] = static_cast<int16_t>(std::clamp(tmp_[j] * 4.f, -32768.f, 32767.f));
+    }
+    const bool ready = active_;
+    active_ = true;
+    return ready ? output_ : nullptr;  // Prime every delay line before switching.
+  }
+
+ protected:
+  static constexpr size_t FRAME = 256, BLOCK = 64;
+  bool highpass_(const int16_t *src, float *dst, float *state) {
+    for (size_t i = 0; i < BLOCK; i++) input_[i] = src[i];
+    return dsps_biquad_f32(input_, dst, BLOCK, hp1_, state) == ESP_OK;
+  }
+  const int16_t *fail_() {
+    reset();
+    return nullptr;
+  }
+  bool initialize_() {
+    std::memset(state_, 0, sizeof(state_));
+    std::memset(delay_d_, 0, sizeof(delay_d_));
+    std::memset(delay_a_, 0, sizeof(delay_a_));
+    std::memset(delay_r_, 0, sizeof(delay_r_));
+    return dsps_fir_init_f32(&distortion_fir_, weights_ + 160, history_d_, 48) == ESP_OK &&
+           dsps_fir_init_f32(&mic_fir_, weights_, history_b_, 96) == ESP_OK &&
+           dsps_fir_init_f32(&ref_fir_, weights_ + 96, history_r_, 64) == ESP_OK;
+  }
+  void *owner_{nullptr};
+  microphone::Microphone *listener_{nullptr}, *source_{nullptr};
+  float gain_{}, reference_gain_{};
+  // 16 kHz Butterworth high-pass sections used by the calibration tool.
+  alignas(16) float hp1_[5] = {0.63891719332f, -1.2778343866f, 0.63891719332f, -1.1429298210f, 0.41273895227f};
+  alignas(16) float hp2_[5] = {0.8118108646f, -1.6236217292f, 0.8118108646f, -1.5878962626f, 0.65934719577f};
+  // ESP-DSP requires 16-byte alignment and four extra floats per delay line.
+  alignas(16) float weights_[208], history_b_[100], history_r_[68], history_d_[52], state_[5][4];
+  // The Xtensa biquad prefetches one extra float at the end of the last iteration.
+  alignas(16) float input_[BLOCK + 4]{}, tmp_[BLOCK], estimate_[BLOCK];
+  // Estimate a[t] from b[t-48..t+47] and ref[t-52..t+11].
+  alignas(16) float delay_a_[47 + BLOCK], delay_r_[36 + BLOCK], delay_d_[24 + BLOCK];
+  int16_t output_[FRAME];
+  fir_f32_t mic_fir_{}, ref_fir_{}, distortion_fir_{};
+  int hold_{};
+  bool active_{false};
+};
+}  // namespace esphome::esp_audio_stack
+#endif

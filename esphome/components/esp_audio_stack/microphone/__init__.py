@@ -1,7 +1,12 @@
 """ESP Audio Stack Microphone Platform - Wraps full-duplex bus as standard ESPHome microphone"""
 
+import math
+
 import esphome.codegen as cg
 from esphome.components import microphone
+from esphome.components.esp32 import get_esp32_variant
+from esphome.components.esp32.const import VARIANT_ESP32S3
+import esphome.final_validate as fv
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
@@ -50,10 +55,99 @@ def _reject_child_audio_overrides(config):
     return config
 
 
+WAKE_FILTER = "wake_filter"
+WakeFilter = esp_audio_stack_ns.class_("WakeFilter")
+
+
+def _check_weights(values):
+    if (
+        not all(math.isfinite(x) for x in values)
+        or not 0.001 < math.hypot(*values) <= 8
+    ):
+        raise cv.Invalid("Expected finite, non-degenerate wake filter coefficients")
+    return values
+
+
+_WAKE_FILTER_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(WakeFilter),
+        cv.GenerateID("weights_id"): cv.declare_id(cg.float_),
+        cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
+        cv.Required("calibration"): cv.Schema(
+            {
+                cv.Required("slots"): cv.All(
+                    cv.ensure_list(cv.int_range(min=0, max=15)), cv.Length(min=3, max=3)
+                ),
+                cv.Required("mic_gain_db"): cv.one_of(
+                    *range(0, 31, 3), 34.5, 36, 37.5, float=True
+                ),
+                cv.Required("reference_gain_db"): cv.one_of(
+                    *range(0, 31, 3), 34.5, 36, 37.5, float=True
+                ),
+                cv.Required("weights"): cv.All(
+                    cv.ensure_list(cv.float_),
+                    cv.Length(min=208, max=208),
+                    _check_weights,
+                ),
+            }
+        ),
+    }
+)
+
+
+def _validate_wake_filter(config, full):
+    profile = config[WAKE_FILTER]
+    if get_esp32_variant() != VARIANT_ESP32S3:
+        raise cv.Invalid("wake_filter currently requires ESP32-S3")
+
+    def entries(key):
+        value = full.get(key, [])
+        return [value] if isinstance(value, dict) else value
+
+    mics = entries("microphone")
+    if sum(WAKE_FILTER in m for m in mics) != 1:
+        raise cv.Invalid("Only one calibrated wake microphone is supported")
+    stack_id = config[CONF_ESP_AUDIO_STACK_ID]
+    source = next((m for m in mics if m.get(CONF_ID) == profile["source"]), {})
+    if WAKE_FILTER in source or source.get(CONF_ESP_AUDIO_STACK_ID) != stack_id:
+        raise cv.Invalid(
+            "source must be an ordinary microphone on the same Audio Stack"
+        )
+    stack = next((s for s in entries("esp_audio_stack") if s[CONF_ID] == stack_id), {})
+    if "esp_audio_capture" in full or stack.get("enable_test_input"):
+        raise cv.Invalid(
+            "wake_filter needs planar audio. Disable capture and test input after calibration"
+        )
+    afe = next(
+        (a for a in entries("esp_afe") if a[CONF_ID] == stack.get("processor_id")), {}
+    )
+    slots = [*stack.get("tdm_mic_slots", []), stack.get("tdm_ref_slot")]
+    if (
+        afe.get("mic_num") != 2
+        or not stack.get("use_tdm_reference")
+        or stack.get("mic_mix") != "passthrough"
+        or stack.get("output_sample_rate") != 16000
+        or stack.get("sample_rate") != 48000
+        or slots != profile["calibration"]["slots"]
+    ):
+        raise cv.Invalid(
+            "wake_filter requires a matching 48/16 kHz dual TDM AFE slot order and reference"
+        )
+    controls = {
+        key
+        for n in entries("number")
+        if n.get(CONF_ESP_AUDIO_STACK_ID) == stack_id
+        for key in n
+    }
+    if not {"input_pga", "reference_pga"} <= controls:
+        raise cv.Invalid("wake_filter requires input_pga and reference_pga controls")
+
+
 CONFIG_SCHEMA = cv.All(
     microphone.MICROPHONE_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(ESPAudioStackMicrophone),
+            cv.Optional(WAKE_FILTER): _WAKE_FILTER_SCHEMA,
             cv.GenerateID(CONF_ESP_AUDIO_STACK_ID): cv.use_id(ESPAudioStack),
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -63,10 +157,13 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _final_validate(config):
+    if WAKE_FILTER in config:
+        _validate_wake_filter(config, fv.full_config.get())
     return final_validate_facade(config, microphone=True)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
 
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
@@ -75,3 +172,17 @@ async def to_code(config):
 
     parent = await cg.get_variable(config[CONF_ESP_AUDIO_STACK_ID])
     cg.add(var.set_parent(parent))
+
+    if WAKE_FILTER in config:
+        profile = config[WAKE_FILTER]
+        cal = profile["calibration"]
+        cg.add_define("USE_ESP_AUDIO_STACK_WAKE_FILTER")
+        src = await cg.get_variable(profile["source"])
+        filt = cg.new_Pvariable(profile[CONF_ID])
+        weights = cg.progmem_array(profile["weights_id"], cal["weights"], align=16)
+        cg.add(
+            filt.configure(
+                var, src, weights, cal["mic_gain_db"], cal["reference_gain_db"]
+            )
+        )
+        cg.add(parent.set_wake_filter(filt))
