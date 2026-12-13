@@ -18,12 +18,25 @@ static const char *const CAL_TAG = "esp_audio_stack.calibration";
 struct WakeSession {
   WakeFit fit;
   int16_t playback[WakeExcitation::BLOCK];
-  int16_t pcm[3][SAMPLE_COUNT];
+  struct Recording {
+    int16_t pcm[3][SAMPLE_COUNT];
+  };
+  // Exclusive phases: record, consume all PCM, solve, record again.
+  // Never switch storage while the audio producer or fit task owns it.
+  union {
+    Recording recording;
+    WakeFit::Matrix matrix;
+  };
+  static_assert(sizeof(Recording) >= sizeof(WakeFit::Matrix));
+  void begin_recording() { new (&recording) Recording; }
+  WakeFit::Matrix &begin_solve() { return *new (&matrix) WakeFit::Matrix; }
   WakeProfile result;
   bool validation;
   std::atomic<bool> done{false};
   bool ok;
 };
+
+static_assert(sizeof(WakeSession) <= 400 * 1024, "Calibration workspace exceeds its PSRAM budget");
 
 void WakeProfile::seal() {
   checksum = crc32(0, reinterpret_cast<const uint8_t *>(this), offsetof(WakeProfile, checksum));
@@ -103,6 +116,7 @@ void WakeCalibration::start_calibration() {
     return;
   }
   session_ = new (memory) WakeSession;
+  session_->begin_recording();
   auto &profile = session_->result;
   profile.version = VERSION;
   profile.layout = layout_;
@@ -151,9 +165,9 @@ bool WakeCalibration::calibration_frame(WakeFilter &filter, const int16_t *a, co
     if (recording_.load()) {
       const auto i = samples_.load();
       if (i + len <= SAMPLE_COUNT) {
-        std::memcpy(session_->pcm[0] + i, a, len * 2);
-        std::memcpy(session_->pcm[1] + i, b, len * 2);
-        std::memcpy(session_->pcm[2] + i, ref, len * 2);
+        std::memcpy(session_->recording.pcm[0] + i, a, len * 2);
+        std::memcpy(session_->recording.pcm[1] + i, b, len * 2);
+        std::memcpy(session_->recording.pcm[2] + i, ref, len * 2);
         samples_ = i + len;
         if (i + len == SAMPLE_COUNT) recording_ = false;
       }
@@ -178,10 +192,11 @@ bool WakeCalibration::poll_() {
 void WakeCalibration::compute_(void *ctx) {
   auto *s = static_cast<WakeSession *>(ctx);
   auto &result = s->result;
-  auto &m = s->pcm;
+  auto &m = s->recording.pcm;
   s->ok = s->validation
               ? s->fit.validate(m[0], m[1], m[2], SAMPLE_COUNT, result.weights, result.residual, &result.balance, poll_)
-              : s->fit.fit(m[0], m[1], m[2], SAMPLE_COUNT, result.weights, poll_);
+              : s->fit.fit(m[0], m[1], m[2], SAMPLE_COUNT, result.weights,
+                           [s]() -> WakeFit::Matrix & { return s->begin_solve(); }, poll_);
   s->done = true;
   for (;;) vTaskSuspend(nullptr);
 }
@@ -253,6 +268,7 @@ void WakeCalibration::calibration_loop() {
         stop_(save_() ? "Calibrated" : "Save failed");
       else {
         samples_ = 0;
+        s.begin_recording();
         validation_ = true;
         stage_ = Stage::PLAY;
         status_ = "Measuring again";

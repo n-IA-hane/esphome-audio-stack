@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
 
 #if defined(USE_ESP32_VARIANT_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S3)
 #include "dl_rfft.h"
@@ -47,18 +48,28 @@ inline int64_t dot(const int32_t *x, const int32_t *y, size_t n) {
 // PSRAM, never on a task stack. The caller owns both the PCM and the results.
 class WakeFit {
  public:
+  static constexpr size_t TAPS = 208, BLOCK = 256;
+  struct Matrix {
+    double values[(TAPS + 1) * (TAPS + 2) / 2];
+    double &operator()(size_t i, size_t j) { return values[i * (i + 1) / 2 + j]; }
+  };
   using Poll = bool (*)();
   const char *error() const { return error_; }
 
-  bool fit(const int16_t *a, const int16_t *b, const int16_t *ref, size_t count, float *weights, Poll poll = nullptr) {
+  // Acquire the matrix only after the last read. A caller that owns the
+  // recording can then reuse its storage, including on memory-limited boards.
+  template <class AcquireMatrix>
+  bool fit(const int16_t *a, const int16_t *b, const int16_t *ref, size_t count, float *weights,
+           AcquireMatrix acquire, Poll poll = nullptr) {
     if (!weights) return fail_("Missing weights");
     if (!prepare_(a, b, ref, count, poll)) return false;
-    std::memset(gram_, 0, sizeof(gram_));
+    std::memset(edges_, 0, sizeof(edges_));
     // Row t estimates a[t+64] using the same oldest-first windows as WakeFilter.
     for (size_t t = 0; t < count - 128; t += BLOCK) {
       if (!continue_()) return false;
       const size_t n = std::min(BLOCK, count - 128 - t);
       load_(t, n, false);
+      size_t edge = 0;
       for (size_t i = 0; i <= TAPS; ++i) {
         if (i % 64 == 0 && !continue_()) return false;
         const auto *x = column_(i);
@@ -70,22 +81,26 @@ class WakeFit {
           if (start_(i) && j % 64 == 0 && !continue_()) return false;
           const auto *y = column_(j);
           const int64_t sum = wake_fit_detail::dot(x, y, n);
-          cell_(i, j) += double(sum) / (256.0 * 256.0);
+          edges_[edge++] += double(sum) / (256.0 * 256.0);
         }
       }
     }
-    // A one-sample shift removes one product and adds one. Retaining
-    // both boundaries avoids assuming stationarity of the recording.
-    for (size_t i = 1; i < TAPS; ++i) {
+    Matrix &cell = acquire();
+    size_t edge = 0;
+    // Fill each leading row/column from the compact sums in traversal
+    // order. A shift inside a block removes one product and adds one.
+    for (size_t i = 0; i <= TAPS; ++i) {
       if (i % 16 == 0 && !continue_()) return false;
-      if (start_(i)) continue;
-      for (size_t j = 1; j <= i; ++j) {
-        if (start_(j)) continue;
-        cell_(i, j) = cell_(i - 1, j - 1) +
+      for (size_t j = 0; j <= i; ++j) {
+        if (start_(i) || start_(j)) {
+          cell(i, j) = edges_[edge++];
+          continue;
+        }
+        cell(i, j) = cell(i - 1, j - 1) +
                       (int64_t(last_[i - 1]) * last_[j - 1] - int64_t(first_[i - 1]) * first_[j - 1]) / (256.0 * 256.0);
       }
     }
-    return solve_(weights);
+    return solve_(cell, weights);
   }
 
   // Use a separate recording at the same gains. Test the actual rounded FIR
@@ -145,10 +160,8 @@ class WakeFit {
   }
 
  private:
-  static constexpr size_t TAPS = 208, BLOCK = 256;
   static constexpr size_t next_(size_t i) { return i < 96 ? 96 : i < 160 ? 160 : TAPS; }
   static constexpr bool start_(size_t i) { return i == 0 || i == 96 || i == 160 || i == TAPS; }
-  double &cell_(size_t i, size_t j) { return gram_[i * (i + 1) / 2 + j]; }
   const int32_t *column_(size_t i) const {
     if (i < 96) return samples_[0] + 16 + i;
     if (i < 160) return samples_[1] + 12 + (i - 96);
@@ -217,9 +230,9 @@ class WakeFit {
     }
   }
 
-  bool solve_(float *weights) {
-    const double ridge = cell_(48, 48) * 1e-7 + 1;
-    const double energy = cell_(TAPS, TAPS);
+  bool solve_(Matrix &cell, float *weights) {
+    const double ridge = cell(48, 48) * 1e-7 + 1;
+    const double energy = cell(TAPS, TAPS);
     double loss = energy;
     // In-place Cholesky. The last row holds the transformed target,
     // then the solution. Only the leading 208 columns are regularized.
@@ -227,28 +240,28 @@ class WakeFit {
       if (!continue_()) return false;
       for (size_t j = 0; j <= i && j < TAPS; ++j) {
         if (j % 32 == 0 && !continue_()) return false;
-        double x = cell_(i, j);
-        for (size_t k = 0; k < j; ++k) x -= cell_(i, k) * cell_(j, k);
+        double x = cell(i, j);
+        for (size_t k = 0; k < j; ++k) x -= cell(i, k) * cell(j, k);
         if (i == j) {
           if (!(x + ridge > 0)) return fail_("Singular fit");
-          cell_(i, j) = std::sqrt(x + ridge);
+          cell(i, j) = std::sqrt(x + ridge);
         } else {
-          cell_(i, j) = x / cell_(j, j);
-          if (i == TAPS) loss -= cell_(i, j) * cell_(i, j);
+          cell(i, j) = x / cell(j, j);
+          if (i == TAPS) loss -= cell(i, j) * cell(i, j);
         }
       }
     }
     double norm = 0;
     for (size_t i = TAPS; i-- > 0;) {
       if (i % 16 == 0 && !continue_()) return false;
-      double &x = cell_(TAPS, i);
-      for (size_t j = i + 1; j < TAPS; ++j) x -= cell_(j, i) * cell_(TAPS, j);
-      x /= cell_(i, i);
+      double &x = cell(TAPS, i);
+      for (size_t j = i + 1; j < TAPS; ++j) x -= cell(j, i) * cell(TAPS, j);
+      x /= cell(i, i);
       norm += x * x;
     }
     if (!(norm > 1e-6 && norm <= 64 && loss - ridge * norm < energy * 0.25))
       return fail_("Unstable fit or insufficient echo rejection");
-    for (size_t i = 0; i < TAPS; ++i) weights[i] = cell_(TAPS, i);
+    for (size_t i = 0; i < TAPS; ++i) weights[i] = cell(TAPS, i);
     return true;
   }
 
@@ -326,7 +339,9 @@ class WakeFit {
   double power_[3];
   Highpass hp_[4];
   int32_t samples_[4][BLOCK + 128], first_[TAPS + 1], last_[TAPS + 1];
-  double gram_[(TAPS + 1) * (TAPS + 2) / 2];
+  // Each of the four block starts contributes its row and the rest of
+  // its column. Six intersections belong to two such edges.
+  double edges_[4 * (TAPS + 1) - 6];
   float window_[BLOCK], cosine_[BLOCK / 2], sine_[BLOCK / 2], imag_[BLOCK], filtered_[BLOCK];
   alignas(16) float real_[BLOCK];
   double spectra_[2][129];

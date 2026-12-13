@@ -23,7 +23,9 @@ def calibrate(tmp_path_factory):
 using namespace esphome::esp_audio_stack;
 
 static WakeFit fit;
-static_assert(sizeof(WakeFit) <= 200 * 1024);
+static WakeFit::Matrix matrix;
+static WakeFit::Matrix &acquire() { return matrix; }
+static_assert(sizeof(WakeFit) <= 24 * 1024);
 static int remaining;
 bool poll() { return --remaining > 0; }
 
@@ -36,7 +38,7 @@ int main(int argc, char **argv) {
   auto *a = pcm.data(), *b = a+n, *r = b+n;
   float results[208 + 129 + 1]{};
   assert(std::fread(a, 2, n*3, stdin) == n*3);
-  if (!fit.fit(a,b,r,n,results,poll)) {
+  if (!fit.fit(a,b,r,n,results,acquire,poll)) {
     std::fprintf(stderr, "training %s", fit.error());
     return 1;
   }
@@ -282,6 +284,8 @@ inline int dl_rfft_f32_run(dl_fft_f32_t *handle, float *x) {
 using namespace esphome::esp_audio_stack;
 
 static WakeFit fit;
+static WakeFit::Matrix matrix;
+static WakeFit::Matrix &acquire() { return matrix; }
 bool cancel_after_first_hop() { return transforms == 0; }
 
 int main() {
@@ -306,7 +310,7 @@ int main() {
   auto check=[&](float *bins, WakeFit::Poll poll=nullptr) {
     return fit.validate(pcm[0],pcm[1],pcm[2],n,weights,bins,nullptr,poll);
   };
-  assert(fit.fit(pcm[0],pcm[1],pcm[2],n,weights));
+  assert(fit.fit(pcm[0],pcm[1],pcm[2],n,weights,acquire));
   assert(std::fread(pcm,sizeof(pcm),1,stdin)==1);
   assert(!check(native,cancel_after_first_hop) && handles==0 && transforms==2);
   assert(!std::strcmp(fit.error(),"Cancelled"));

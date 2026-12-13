@@ -33,10 +33,16 @@ The extra wake-word microphone and the calibration code are omitted.
    Repeat calibration after moving the device or changing hardware gains.
 
 Only coefficients, gain and layout information and integrity metadata go
-into two alternating preference slots. The working audio and fitting buffers
-use about 600 kB of temporary PSRAM. The worker exits after each run.
-Calibration never starts automatically at boot. Without a matching profile
-the detector receives the original AFE output.
+into two alternating preference slots. Calibration never starts automatically
+at boot. Without a matching profile the detector receives the original AFE
+output.
+
+The detector reuses its buffers during playback. Pressing **Start** allocates
+one contiguous workspace in PSRAM (about 408 kB on S3). After the last input
+sample is read, the solver reuses the recording space for its matrix.
+Allow additional space for playback, the worker stack and FFT setup.
+If allocation fails, the previous profile remains active. Completing or
+cancelling calibration releases the workspace after the worker stops.
 
 For a custom package, configure the extra microphone with
 `wake_filter.calibration: automatic`, a dedicated mono 48 kHz mixer input
