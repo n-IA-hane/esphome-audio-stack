@@ -12,7 +12,39 @@ between boards. Check ordinary speech as well as loudspeaker playback before
 using a calibration. A gain that improves playback recognition may make
 quiet speech harder to hear.
 
-## Make a calibration
+## Calibrate on the device
+
+The Waveshare Box V2 FULL package enables this path when you explicitly add
+`wake_filter` to `firmware_features` with `voice`, `wake_word`, dual AFE
+and passthrough. Without it, both physical microphones still feed the AFE.
+The extra wake-word microphone and the calibration code are omitted.
+
+1. Put the device where you use it. Enable wake-word detection, unmute the
+   microphones and speaker and select a comfortable playback volume.
+   Wait for playback, calls, timers and Assist to finish.
+2. In **Options > Voice > Wake filter calibration**, press **Start**.
+   In Home Assistant use **Calibrate wake filter (plays sound)**.
+   **Two test sounds will play.** Keep quiet until the final result.
+3. The first sound measures the speaker path. The second uses a different
+   signal to check the estimate. Allow about 25 seconds on an ESP32-S3.
+   **Cancel** stops the run and retains the previous profile.
+4. After **Calibrated**, test your own wake word in quiet and with playback.
+   **Saved profile** after a reboot means the device loaded a valid profile.
+   Repeat calibration after moving the device or changing hardware gains.
+
+Only coefficients, gain and layout information and integrity metadata go
+into two alternating preference slots. The working audio and fitting buffers
+use about 600 kB of temporary PSRAM. The worker exits after each run.
+Calibration never starts automatically at boot. Without a matching profile
+the detector receives the original AFE output.
+
+For a custom package, configure the extra microphone with
+`wake_filter.calibration: automatic`, a dedicated mono 48 kHz mixer input
+as `speaker` and an idle check as `can_calibrate`. An optional
+`initial_profile` supplies coefficients before the first successful run.
+The offline procedure below is independent of on-device calibration.
+
+## Make an offline calibration
 
 Use an ESP32-S3 with two independent TDM microphones, hardware reference,
 48 kHz input, 16 kHz output and dual-microphone AFE. Select passthrough,

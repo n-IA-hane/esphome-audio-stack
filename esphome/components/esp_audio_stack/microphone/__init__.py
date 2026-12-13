@@ -3,11 +3,12 @@
 import math
 
 import esphome.codegen as cg
-from esphome.components import microphone
+from esphome.components import microphone, speaker
 from esphome.components.esp32 import get_esp32_variant
 from esphome.components.esp32.const import VARIANT_ESP32S3
 import esphome.final_validate as fv
 import esphome.config_validation as cv
+from esphome.core import CORE
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_ID,
@@ -74,6 +75,31 @@ def _validate_residual(data):
     return data
 
 
+_PROFILE_SCHEMA = cv.Schema(
+    {
+        cv.Required("slots"): cv.All(
+            cv.ensure_list(cv.int_range(min=0, max=15)), cv.Length(min=3, max=3)
+        ),
+        cv.Required("mic_gain_db"): cv.one_of(
+            *range(0, 31, 3), 34.5, 36, 37.5, float=True
+        ),
+        cv.Required("reference_gain_db"): cv.one_of(
+            *range(0, 31, 3), 34.5, 36, 37.5, float=True
+        ),
+        cv.Optional("mic_balance"): cv.float_range(min=0.1, max=10),
+        cv.Optional("residual"): cv.All(
+            cv.ensure_list(cv.float_range(min=0, max=100)),
+            cv.Length(min=129, max=129),
+            _validate_residual,
+        ),
+        cv.Required("weights"): cv.All(
+            cv.ensure_list(cv.float_),
+            cv.Length(min=208, max=208),
+            _check_weights,
+        ),
+    }
+)
+
 _WAKE_FILTER_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(WakeFilter),
@@ -81,39 +107,34 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
         cv.GenerateID("weights_id"): cv.declare_id(cg.float_),
         cv.Optional("max_gain", default=1): cv.int_range(min=1, max=32),
         cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
-        cv.Required("calibration"): cv.Schema(
-            {
-                cv.Required("slots"): cv.All(
-                    cv.ensure_list(cv.int_range(min=0, max=15)), cv.Length(min=3, max=3)
-                ),
-                cv.Required("mic_gain_db"): cv.one_of(
-                    *range(0, 31, 3), 34.5, 36, 37.5, float=True
-                ),
-                cv.Required("reference_gain_db"): cv.one_of(
-                    *range(0, 31, 3), 34.5, 36, 37.5, float=True
-                ),
-                cv.Optional("mic_balance"): cv.float_range(min=0.1, max=10),
-                cv.Optional("residual"): cv.All(
-                    cv.ensure_list(cv.float_range(min=0, max=100)),
-                    cv.Length(min=129, max=129),
-                    _validate_residual,
-                ),
-                cv.Required("weights"): cv.All(
-                    cv.ensure_list(cv.float_),
-                    cv.Length(min=208, max=208),
-                    _check_weights,
-                ),
-            }
-        ),
+        cv.Required("calibration"): cv.Any(cv.one_of("automatic"), _PROFILE_SCHEMA),
+        cv.Optional("initial_profile"): _PROFILE_SCHEMA,
+        cv.Optional("speaker"): cv.use_id(speaker.Speaker),
+        cv.Optional("can_calibrate"): cv.returning_lambda,
     }
 )
 
 
 def _validate_wake_filter(config, full):
     profile = config[WAKE_FILTER]
+    auto = profile["calibration"] == "automatic"
+    cal = profile.get("initial_profile") if auto else profile["calibration"]
+    if auto:
+        if "speaker" not in profile or "can_calibrate" not in profile:
+            raise cv.Invalid(
+                "automatic calibration requires a dedicated mixer speaker and can_calibrate"
+            )
+        if cal and not {"residual", "mic_balance"} <= cal.keys():
+            raise cv.Invalid(
+                "initial_profile requires a residual spectrum and mic_balance"
+            )
+    elif any(key in profile for key in ("speaker", "initial_profile", "can_calibrate")):
+        raise cv.Invalid("Calibration controls require calibration: automatic")
     if (
-        profile["max_gain"] != 1 or "mic_balance" in profile["calibration"]
-    ) and "residual" not in profile["calibration"]:
+        cal
+        and (profile["max_gain"] != 1 or "mic_balance" in cal)
+        and "residual" not in cal
+    ):
         raise cv.Invalid(
             "mic_balance or max_gain requires a calibrated residual spectrum"
         )
@@ -138,6 +159,25 @@ def _validate_wake_filter(config, full):
         raise cv.Invalid(
             "wake_filter needs planar audio. Disable capture and test input after calibration"
         )
+    if auto:
+        mixers = [s for s in entries("speaker") if s.get("platform") == "mixer"]
+        port = next(
+            (
+                port
+                for mix in mixers
+                for port in mix.get("source_speakers", [])
+                if port.get(CONF_ID) == profile["speaker"]
+            ),
+            {},
+        )
+        if (
+            port.get(CONF_SAMPLE_RATE),
+            port.get(CONF_BITS_PER_SAMPLE),
+            port.get(CONF_NUM_CHANNELS),
+        ) != (48000, 16, 1):
+            raise cv.Invalid(
+                "automatic calibration needs a dedicated 48 kHz mono 16-bit mixer input"
+            )
     afe = next(
         (a for a in entries("esp_afe") if a[CONF_ID] == stack.get("processor_id")), {}
     )
@@ -148,7 +188,7 @@ def _validate_wake_filter(config, full):
         or stack.get("mic_mix") != "passthrough"
         or stack.get("output_sample_rate") != 16000
         or stack.get("sample_rate") != 48000
-        or slots != profile["calibration"]["slots"]
+        or (cal is not None and slots != cal["slots"])
     ):
         raise cv.Invalid(
             "wake_filter requires a matching 48/16 kHz dual TDM AFE slot order and reference"
@@ -195,24 +235,49 @@ async def to_code(config):
 
     if WAKE_FILTER in config:
         profile = config[WAKE_FILTER]
-        cal = profile["calibration"]
+        auto = profile["calibration"] == "automatic"
+        cal = profile.get("initial_profile") if auto else profile["calibration"]
         cg.add_define("USE_ESP_AUDIO_STACK_WAKE_FILTER")
         src = await cg.get_variable(profile["source"])
         filt = cg.new_Pvariable(profile[CONF_ID])
-        weights = cg.progmem_array(profile["weights_id"], cal["weights"], align=16)
-        cg.add(
-            filt.configure(
-                var, src, weights, cal["mic_gain_db"], cal["reference_gain_db"]
+        if cal:
+            weights = cg.progmem_array(profile["weights_id"], cal["weights"], align=16)
+            cg.add(
+                filt.configure(
+                    var, src, weights, cal["mic_gain_db"], cal["reference_gain_db"]
+                )
             )
-        )
-        if "residual" in cal:
+        else:
+            cg.add(filt.configure_uncalibrated(var, src))
+        if auto or "residual" in cal:
             cg.add_define("USE_ESP_AUDIO_STACK_WAKE_SPECTRUM")
-            spectrum = cg.progmem_array(
-                profile["residual_id"], cal["residual"], align=16
+            spectrum = (
+                cg.progmem_array(profile["residual_id"], cal["residual"], align=16)
+                if cal
+                else cg.nullptr
             )
             cg.add(filt.set_residual_profile(spectrum))
             cg.add(filt.set_output_limit(profile["max_gain"]))
-            if "mic_balance" in cal:
-                cg.add_define("USE_ESP_AUDIO_STACK_WAKE_TRACKING")
+        if auto or "mic_balance" in cal:
+            cg.add_define("USE_ESP_AUDIO_STACK_WAKE_TRACKING")
+            if cal:
                 cg.add(filt.set_balance(cal["mic_balance"]))
+        if auto:
+            cg.add_define("USE_ESP_AUDIO_STACK_WAKE_CALIBRATION")
+            stacks = CORE.config["esp_audio_stack"]
+            if not isinstance(stacks, list):
+                stacks = [stacks]
+            stack = next(
+                s for s in stacks if s[CONF_ID] == config[CONF_ESP_AUDIO_STACK_ID]
+            )
+            a, b = stack["tdm_mic_slots"]
+            output = await cg.get_variable(profile["speaker"])
+            guard = await cg.process_lambda(
+                profile["can_calibrate"], [], return_type=cg.bool_
+            )
+            cg.add(
+                filt.configure_calibration(
+                    parent, output, guard, a, b, stack["tdm_ref_slot"]
+                )
+            )
         cg.add(parent.set_wake_filter(filt))

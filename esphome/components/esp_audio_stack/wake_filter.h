@@ -7,6 +7,9 @@
 #include <cstring>
 
 #include "wake_residual.h"
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+#include "wake_calibration.h"
+#endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
 #include <atomic>
 
@@ -20,8 +23,30 @@ namespace esphome::esp_audio_stack {
 
 // An optional calibrated, near-end speech estimate for a dedicated wake-word
 // microphone. One audio-task owner. All scratch space is reused across frames.
-class WakeFilter {
+class WakeFilter
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+    : public WakeCalibration
+#endif
+{
  public:
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+  template <typename Mic>
+  void configure_uncalibrated(Mic *listener, microphone::Microphone *source) {
+    listener_ = listener;
+    owner_ = listener;
+    source_ = source;
+    gain_ = -1.f;
+    reference_gain_ = -1.f;
+  }
+  void install(const WakeProfile &profile) {
+    reset();
+    std::memcpy(weights_, profile.weights, sizeof(weights_));
+    residual_->set_leakage(profile.residual);
+    gain_ = profile.gain;
+    reference_gain_ = profile.reference_gain;
+    balance_ = profile.balance;
+  }
+#endif
   template <typename Mic>
   void configure(Mic *listener, microphone::Microphone *source, const float *weights, float gain,
                  float reference_gain) {
@@ -63,6 +88,9 @@ class WakeFilter {
   // nullptr selects the regular AFE stream. Never substitute unprocessed PCM.
   const int16_t *process(const int16_t *a, const int16_t *b, const int16_t *ref, size_t len,
                          const int16_t *normal = nullptr) {
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+    if (gain_ < 0.f) return nullptr;
+#endif
     if (!a || !b || !ref || len != FRAME) {
       reset();
       return nullptr;

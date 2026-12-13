@@ -90,6 +90,12 @@ class WakeResidual {
   }
   float scale(size_t i) const { return start_scale_ + float(i) * step_; }
 #endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+  void set_leakage(const float *values) {
+    std::memcpy(saved_leakage_, values, sizeof(saved_leakage_));
+    leakage_ = saved_leakage_;
+  }
+#endif
   void clear() {
     std::memset(prev_, 0, sizeof(prev_));
     std::memset(raw_, 0, sizeof(raw_));
@@ -177,6 +183,9 @@ class WakeResidual {
       bin.power += .08f * (power - bin.power);
     }
   }
+#endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+  float saved_leakage_[HOP + 1];
 #endif
   const float *leakage_{};
   dl_fft_f32_t *fft_{};

@@ -270,6 +270,9 @@ void ESPAudioStack::log_memory_snapshot_(const char *label) const {
 }
 
 void ESPAudioStack::setup() {
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+  if (this->wake_filter_ != nullptr) this->wake_filter_->setup_calibration(*this->wake_filter_);
+#endif
   ESP_LOGCONFIG(TAG, "Setting up ESP Audio Stack (ESP-IDF I2S + esp_codec_dev backend)...");
 
   // Mutex for the mic consumer registry. Plain FreeRTOS mutex (used as lock,
@@ -416,6 +419,9 @@ void ESPAudioStack::request_audio_preallocation_() {
 }
 
 void ESPAudioStack::loop() {
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+  if (this->wake_filter_ != nullptr && this->wake_filter_->is_calibrating()) this->wake_filter_->calibration_loop();
+#endif
   this->sync_processor_background_consumer_();
   this->finish_audio_lifecycle_();
 #ifdef USE_ESP_AUDIO_STACK_HARDWARE_GAIN_CONTROL

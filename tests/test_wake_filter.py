@@ -193,6 +193,11 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
         ("filtered", None),
         ("spectrum", None),
         ("tracking", None),
+        ("auto", None),
+        ("auto_seed", None),
+        ("auto_wrong_port", "dedicated 48 kHz"),
+        ("auto_missing_guard", "can_calibrate"),
+        ("auto_missing_spectrum", "initial_profile requires"),
         ("boost_without_bins", "residual spectrum"),
         ("bad_bins", "residual spectrum"),
         ("boost_without_spectrum", "max_gain requires"),
@@ -245,6 +250,40 @@ def test_microphone_binding(tmp_path, variant, error):
             profile["calibration"]["residual"] = [
                 0.0 if variant == "bad_bins" else 0.001
             ] * 129
+        if variant.startswith("auto"):
+            if variant in ("auto_seed", "auto_missing_spectrum"):
+                profile["initial_profile"] = profile["calibration"]
+                if variant == "auto_seed":
+                    profile["initial_profile"].update(
+                        residual=[0.001] * 129, mic_balance=0.75
+                    )
+            profile.update(
+                calibration="automatic",
+                speaker="output" if variant == "auto_wrong_port" else "probe_input",
+            )
+            if variant != "auto_missing_guard":
+                profile["can_calibrate"] = "return true;"
+            doc["speaker"].append(
+                {
+                    "platform": "mixer",
+                    "id": "mix",
+                    "output_speaker": "output",
+                    "source_speakers": [
+                        {
+                            "id": "probe_input",
+                            "sample_rate": 48000,
+                            "bits_per_sample": 16,
+                            "num_channels": 1,
+                        },
+                        {
+                            "id": "other_input",
+                            "sample_rate": 48000,
+                            "bits_per_sample": 16,
+                            "num_channels": 1,
+                        },
+                    ],
+                }
+            )
         doc["microphone"].append(
             {"platform": "esp_audio_stack", "id": "focused", "wake_filter": profile}
         )
@@ -267,13 +306,16 @@ def test_microphone_binding(tmp_path, variant, error):
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         main = (tmp_path / "build/src/main.cpp").read_text()
-        assert ("audio_bus->set_wake_filter(" in main) == (
-            variant in ("filtered", "spectrum", "tracking")
-        )
+        auto = variant.startswith("auto")
+        assert ("audio_bus->set_wake_filter(" in main) == (variant != "default")
         assert ("->set_residual_profile(" in main) == (
-            variant in ("spectrum", "tracking")
+            variant in ("spectrum", "tracking") or auto
         )
-        assert ("->set_balance(" in main) == (variant == "tracking")
+        assert ("->set_balance(" in main) == (variant in ("tracking", "auto_seed"))
+        defines = (tmp_path / "build/src/esphome/core/defines.h").read_text()
+        assert ("USE_ESP_AUDIO_STACK_WAKE_CALIBRATION" in defines) == auto
+        assert ("->configure_calibration(" in main) == auto
+        assert ("->configure_uncalibrated(" in main) == (variant == "auto")
         assert ("->set_output_limit(32)" in main) == (variant == "spectrum")
 
 

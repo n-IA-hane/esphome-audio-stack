@@ -191,6 +191,11 @@ class ESPAudioStack final : public Component {
  public:
   void setup() override;
   void loop() override;
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+  void on_shutdown() override {
+    if (this->wake_filter_ != nullptr) this->wake_filter_->cancel_calibration();
+  }
+#endif
   void dump_config() override;
   void dump_diagnostics();
   // PROCESSOR (=400) is the ESPHome tier for audio pipeline components;
