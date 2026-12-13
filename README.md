@@ -14,8 +14,8 @@ Audio Stack coordinates the I2S input/output and supported hardware codecs.
 It supports a single shared bus, separate RX/TX buses, and supported TDM
 microphone layouts. A second I2S bus is **not required**.
 
-With `esp_aec` or `esp_afe` enabled, the processor reduces the local speaker's
-echo in the microphone signal **before** that signal reaches its consumers.
+By default, `esp_aec` or `esp_afe` reduces speaker echo in the microphone
+signal **before** that signal reaches its consumers.
 For example, while the device plays music or a spoken reply:
 
 - **Micro Wake Word** receives processed microphone audio, helping it detect
@@ -24,6 +24,12 @@ For example, while the device plays music or a spoken reply:
   reducing the device's own playback in what it sends for recognition.
 - **A VoIP call** sends processed microphone audio to the other party, reducing
   the echo of their voice returning through your speaker and microphone.
+
+**Wake words during playback.** On an ESP32-S3 with two TDM microphones
+and a hardware playback reference, the optional [wake filter](docs/WAKE_FILTER.md)
+uses both channels before averaging and sends one mono signal to Micro
+Wake Word. Assist and calls keep the existing processed microphone. The [calibration guide](docs/WAKE_FILTER.md#calibrate-on-the-device)
+covers the two test sounds, panel controls and Home Assistant buttons.
 
 ![Audio Stack captures voice and speaker echo, applies optional AEC or AFE using the playback reference, and supplies echo-reduced microphone audio to Micro Wake Word, Voice Assistant and VoIP while playback continues.](docs/images/audio-stack-overview-dark.png)
 
@@ -45,7 +51,8 @@ providers.
 [Previous stable 2026.11.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.11.0)
 | [Changelog](CHANGELOG.md)
 
-**Breaking change for the next release.** Audio Stack, `esp_aec` and `esp_afe`
+**Breaking change in [2026.12.1-dev](CHANGELOG.md#2026121-dev).**
+Audio Stack, `esp_aec` and `esp_afe`
 require ESPHome **2026.12.0 or newer**, including standalone installations.
 Upgrade the builder before updating the external components. CI uses ESPHome
 2026.12.0b3. The published Audio Stack 2026.12.0 release keeps its ESPHome

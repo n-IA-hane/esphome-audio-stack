@@ -1,84 +1,181 @@
 # Experimental spatial filter for Micro Wake Word
 
-This opt-in path estimates local loudspeaker leakage using both microphones
-and the electrical playback reference. It runs only for a separate ESPHome
-microphone assigned to Micro Wake Word. Keep Voice Assistant and call audio
-on the original processed microphone. The two microphones share the Audio Stack
-bus and a single wake-word detector.
+**Keep the microphone you use for calls and Assist.** The optional
+`wake_filter` gives Micro Wake Word a separate way to hear you while the
+device plays music, a podcast or a spoken reply. It uses two physical
+microphones, one electrical playback reference and one wake-word detector.
 
-This is an acoustic calibration for one installation. Results depend on
-placement, enclosure, gain, playback and speech. Do not copy coefficients
-between boards. Check ordinary speech as well as loudspeaker playback before
-using a calibration. A gain that improves playback recognition may make
-quiet speech harder to hear.
+For example, in "Alexa, turn on the light", the detector listens for
+"Alexa" on the wake microphone. Voice Assistant takes "turn on the light"
+from your usual processed microphone. A SIP call also uses that microphone.
+Changing the wake filter's gain affects neither the call nor the speaker.
+
+## How the two paths work
+
+Both microphones hear your voice and the device's speaker. Each hears the
+speaker differently because of its position in the enclosure. The electrical
+reference supplies a third, synchronized signal from the playback circuit.
+A copy of one microphone cannot replace the second microphone or the reference.
+
+On a Box V2 using standalone echo cancellation (AEC) and `mic_mix: average`,
+Audio Stack splits the inputs **before** averaging them.
+
+```text
+Mic A + Mic B + speaker reference, sampled together
+                         |
+                One conversion to 16 kHz
+                         |
+          +--------------+-------------------+
+          |                                  |
+   Average Mic A and Mic B             Keep A and B separate
+          |                                  |
+   AEC + speaker reference             Calibrated wake filter
+          |                            + speaker reference
+          v                                  v
+   Processed microphone                Wake microphone
+   |             |                     during playback
+   v             v                           |
+   Assist        VoIP calls                  v
+                                      Micro Wake Word
+```
+
+- **During playback**, the filter predicts the speaker sound at the first
+  microphone from the other microphone and the reference. It subtracts the
+  prediction and attenuates remaining echo in individual frequency bands.
+  Speech can overlap the speaker in the same band, so results vary with
+  speaker level, position and background material.
+- **When playback stops**, a short hold covers the echo tail. The detector
+  then uses the regular processed signal with its own gain limit. It also
+  uses the regular signal while the filter starts or when no matching
+  calibration is available. The wake microphone follows the source mute.
+- **Without the feature**, the detector uses the original microphone directly.
+  The filter, its calibration worker and its controls are omitted at build
+  time. The configured processor still determines which microphones it needs.
+
+## Choose the input for calls and Assist
+
+The detector receives one mono stream. The filter requires an ESP32-S3 with PSRAM, two distinct TDM
+microphone slots, a hardware playback reference, a 48 kHz bus and 16 kHz
+output. Enable the `input_pga` and `reference_pga` number controls on the
+same Audio Stack. Use one of the following combinations.
+
+| Processor | `mic_mix` | What Assist and calls receive |
+| --- | --- | --- |
+| `esp_aec` | `average` | The mean of both microphones, then mono echo cancellation. This is the unified Box V2 FULL preset's default. |
+| `esp_aec` | `passthrough` | The first microphone, then mono echo cancellation. Box V2 keeps slot 0 for calls even if `swap_afe_microphones` is set. |
+| `esp_afe` | `passthrough` | The mono output of the dual-microphone audio front end with speech enhancement and blind source separation (SE/BSS). |
+
+All three give the wake filter **both** microphones and the reference.
+Standalone AEC needs no BSS. Dual AFE still runs BSS for its own processed
+output. The Box V2 package skips the wake filter with mono AFE
+(`esp_afe` and `mic_mix: average`).
+
+Averaging can weaken parts of a voice if sound reaches the microphones out
+of phase. If that happens, compare the two AEC modes on the same board,
+with the same phrase, position and playback level. Listen to the far end of
+a call as well as testing wake words. Keep your existing mix if it works well.
 
 ## Calibrate on the device
 
-The Waveshare Box V2 FULL package enables this path when you explicitly add
-`wake_filter` to `firmware_features` alongside `voice` and `wake_word`.
-Choose the processor input independently of the two wake channels.
+### Waveshare Box V2 FULL
 
-| Processor | `mic_mix` | Assist and calls | Wake filter input |
-| --- | --- | --- | --- |
-| `afe` | `passthrough` | Dual AFE with SE/BSS | Two microphone planes and playback reference |
-| `aec` | `average` | Standalone AEC with averaged input | Two microphone planes before averaging and the same reference |
-| `aec` | `passthrough` | Standalone AEC on the first slot in `tdm_mic_slots` | Both microphone planes and playback reference |
+In the VoIP Stack device YAML, add `wake_filter` to the existing
+`firmware_features` list alongside `voice` and `wake_word`, then build and
+install the firmware. Keep the rest of your list. This example shows the
+unified FULL preset with its original AEC mix.
 
-All three layouts convert the physical inputs once. With averaged AEC,
-Audio Stack reserves both planes at audio setup (2,048 bytes total for
-two 512-sample channels at 16 bits). AEC passthrough shares the first plane
-with the processor and reserves only 1,024 extra bytes. It can help when
-the same sound arrives at the two microphones out of phase. Use separate
-physical slots even if the AEC itself takes only one microphone.
+```yaml
+substitutions:
+  firmware_features: [voice, wake_word, wake_filter, voip, directory, blf, mwi, music, sendspin, timers, display, battery_saver, diagnostics]
+  audio_processor: aec
+  mic_mix: average
+```
 
-A 512-sample period delivers two 256-sample
-windows to the detector. Both become available together after 32 ms at
-16 kHz. Calibration records the same physical planes before averaging.
-When the speaker is quiet, the detector uses the selected processor output.
-The automatic profile weights the measured echo spectrum when loaded. It
-suppresses lower frequencies more strongly to preserve upper speech detail.
-The stored measurements remain unchanged. The Box V2 package caps detector
-gain at 20x during playback and 8x in quiet. The peak limiter still applies.
-Removing `wake_filter` omits the dedicated microphone and calibration code
-and leaves the selected processor and microphone mix in place.
+The package connects only Micro Wake Word to `mic_focus`. It keeps Voice
+Assistant and VoIP on your configured microphone. To remove the feature,
+delete only `wake_filter` from the list and rebuild.
 
-1. Put the device where you use it. Enable wake-word detection, unmute the
-   microphones and speaker and select a comfortable playback volume.
-   Wait for playback, calls, timers and Assist to finish.
-2. In **Options > Voice > Wake filter calibration**, press **Start**.
-   In Home Assistant use **Calibrate wake filter (plays sound)**.
-   **Two test sounds will play.** Keep quiet until the final result.
-3. The first sound measures the speaker path. The second uses a different
-   signal to check the estimate. Allow about 25 seconds on an ESP32-S3.
-   **Cancel** stops the run and retains the previous profile.
-4. After **Calibrated**, test your own wake word in quiet and with playback.
-   **Saved profile** after a reboot means the device loaded a valid profile.
-   Repeat calibration after moving the device or changing hardware gains.
+1. Place the device where you use it, turn on wake-word detection and
+   unmute the speaker and microphones. Set a comfortable listening volume.
+   Wait for calls, playback, timers and Assist to finish.
+2. Open **Options > Voice > Wake filter calibration** and press **Start**.
+   In Home Assistant, press **Calibrate wake filter (plays sound)** instead.
+   Both controls start the same operation on the device.
+3. **Two sounds will play.** Keep the room quiet for about 25 seconds.
+   The device generates the sounds locally. The first measures how its
+   speaker reaches the microphones. The second checks the prediction on a
+   different signal. Avoid changing volume or gain during either pass.
+4. Wait for **Calibrated**. Try speaking normally in quiet and during playback.
+   Then play the same material without speaking to check for false starts.
 
-Only coefficients, gain and layout information and integrity metadata go
-into two alternating preference slots. Calibration never starts automatically
-at boot. Without a matching profile the detector receives the original processor
-output.
+You can repeat calibration without rebuilding. Repeat it after moving the
+device, changing its enclosure, swapping the microphone order or changing
+the microphone or reference hardware gain. Ordinary listening volume changes
+after calibration do not invalidate the profile.
 
-The detector reuses its buffers during playback. Pressing **Start** allocates
-one contiguous workspace in PSRAM (about 408 kB on S3). After the last input
-sample is read, the solver reuses the recording space for its matrix.
-Allow additional space for playback, the worker stack and FFT setup.
-If allocation fails, the previous profile remains active. Completing or
-cancelling calibration releases the workspace after the worker stops.
+### Controls and status
 
-For a custom package, configure the extra microphone with
-`wake_filter.calibration: automatic`, a dedicated mono 48 kHz mixer input
-as `speaker` and an idle check as `can_calibrate`. An optional
-`initial_profile` supplies coefficients before the first successful run.
-The offline procedure below is independent of on-device calibration.
+Home Assistant automations can use `button.press` on the calibration button
+or **Cancel wake filter calibration**. Select the entity belonging to the
+intended device. Read **Wake filter calibration** for progress and the final
+result. The panel works locally without Home Assistant. During listening the
+filter runs inside the audio processing loop without a service call.
+
+| Status | Meaning and action |
+| --- | --- |
+| **Not calibrated** | The ordinary processed microphone is in use. Start calibration when the room is quiet. |
+| **Measuring**, **Fitting**, **Measuring again**, **Verifying** | The device is recording or calculating. Keep quiet through both sounds. Press **Cancel** to stop. |
+| **Calibrated** | The device saved and verified the new profile. |
+| **Saved profile** or **Built-in profile** | A stored or bundled profile loaded. The current hardware gains must still match. |
+| **Cancelled** | The last attempt stopped. An earlier valid profile remains available. |
+| **Audio busy or muted** or **Audio interrupted** | Check mute, wake detection and active audio sessions, then try again. |
+| **Clipping** | Lower the playback level or input gain and repeat both measurements. |
+| **Insufficient PSRAM** | The device could not reserve a contiguous workspace. Check the largest free PSRAM block. |
+
+The device writes coefficients, gain, slot layout and integrity metadata to
+two alternating preference slots. It discards the temporary recording after
+the run. Cancelling or failing validation leaves the previous profile intact.
+Calibration never plays a sound automatically at boot.
+
+### Custom ESPHome configurations
+
+`firmware_features` belongs to the VoIP Stack package. In a standalone
+configuration, put `wake_filter` on a second `esp_audio_stack` microphone.
+Set `source` to the existing processed microphone ID. Use
+`calibration: automatic`, a dedicated mono 48 kHz, 16-bit mixer input as
+`speaker`, and a `can_calibrate` lambda that checks the device is idle.
+An optional `initial_profile` provides a starting profile. Bind only Micro
+Wake Word to the extra microphone as shown [below](#connect-the-microphone).
+
+For your own controls, assign the filter an ID such as `wake_dsp`.
+Call `id(wake_dsp).start_calibration()` or
+`id(wake_dsp).cancel_calibration()` from a button action. Read
+`is_calibrating()`, `calibration_progress()` and `calibration_status()` on
+the same object. The package above supplies these controls for you.
+
+### Memory and timing
+
+Audio Stack converts the physical inputs once and reuses the listening
+buffers. At 16 kHz, a 512-sample AEC period delivers two consecutive
+256-sample windows together every 32 ms. With this period, averaged AEC
+reserves 2,048 extra bytes for two separate 16-bit channels. Passthrough
+shares the first channel with AEC and reserves 1,024 extra bytes.
+
+Pressing **Start** allocates one contiguous workspace in PSRAM (about
+408 kB on S3). After reading the last sample, the solver reuses the recording
+space for its matrix. Allow additional space for playback, the worker stack
+and FFT setup. The temporary workspace is released after the worker stops.
 
 ## Make an offline calibration
 
-Use an ESP32-S3 with two independent TDM microphones, hardware reference,
-48 kHz input, 16 kHz output and one of the layouts above. Always
-enable the input and reference PGA number controls, and note the applied
-gains and ordered slots. The selected processor must work first.
+Skip this section if you use on-device calibration. The offline tool needs
+a **two-channel** `processor_input` and a mono `reference`. Standalone AEC
+exposes only one processor input, even with two physical microphones.
+For an offline capture use [dual AFE with passthrough](../examples/06-dual-mic-afe-bss.yaml)
+and add the capture points below. Match the target's slot order, sample
+rates, signal conditioning and hardware gains. For an AEC installation,
+on-device calibration can measure the two channels directly without changing
+the processor.
 
 1. With the wake filter absent, follow the [PCM capture guide](AUDIO_TUNING.md#3-record-what-each-stage-actually-receives).
    Capture `processor_input` and `reference` together for 7 to 15 seconds.
@@ -97,14 +194,15 @@ python tools/calibrate_wake_filter.py captures/playback \
 
 The tool checks capture continuity, alignment, signal level and clipping.
 It uses up to 30 seconds. It fits 96 coefficients for the second microphone
-and 64 for the reference, plus 48 for level-dependent distortion. The prediction uses up to 47 future samples of the
-other microphone, so the estimate is delayed by 47 samples (2.94 ms).
+and 64 for the reference, plus 48 for level-dependent distortion. The prediction uses up to
+47 future samples of the other microphone, so the estimate is delayed by 47 samples (2.94 ms).
 This is filter delay only. Frame collection and wake inference add latency.
 
 ## Connect the microphone
 
-Add the second entry to the existing microphone list. Replace `mic_afe`
-with the actual processed microphone ID. Keep the existing wake-word models,
+This standalone example uses the offline file. Add the second entry to your
+existing microphone list. Replace `mic_afe` with the actual processed
+microphone ID. Keep the existing wake-word models,
 thresholds and automations.
 
 ```yaml
@@ -130,8 +228,9 @@ filter frame is priming, or the required planar layout is unavailable.
 The detector keeps its own history. Check missed words and false wakes
 with the same playback, including transitions into and out of playback.
 The filter uses ESP-DSP assembly on the S3 and fixed scratch storage.
-Only explicit calibration starts a temporary worker. Removing the second entry and reconnecting the
-detector to the original microphone excludes the filter at compile time.
+Only explicit calibration starts a temporary worker. Removing the second
+entry and reconnecting the detector to the original microphone excludes the
+filter at compile time.
 
 ## Optional suppression by frequency
 
@@ -149,7 +248,9 @@ python tools/calibrate_wake_filter.py captures/playback \
 Including the resulting `residual` table selects a 256-point real FFT at
 16 kHz. A sine window with 50% overlap adds 128 samples (8 ms) to the
 wake path. Each band is attenuated in proportion to predicted residual
-power, with a minimum amplitude multiplier of 0.15. This can suppress
+power. The offline profile uses a minimum amplitude multiplier of 0.15.
+Automatic calibration uses 0.12 and weights the measured echo spectrum once
+when loading it to preserve upper speech detail. This can suppress
 speech as well as playback. Test on independent recordings and compare
 actual detections before selecting it for an installation.
 

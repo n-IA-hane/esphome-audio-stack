@@ -33,6 +33,12 @@ VAD or AGC.
 | Voice Assistant + dual-mic with Speech Enhancement | `esp_afe` |
 | Need noise suppression or AGC on the mic path | `esp_afe` |
 
+Standalone AEC consumes one microphone signal and one playback reference.
+Audio Stack can supply the mean of two microphones or the first microphone.
+In either case, the [optional S3 wake filter](../../../docs/WAKE_FILTER.md)
+can use both physical channels for Micro Wake Word without enabling BSS or
+changing the microphone used by Assist and VoIP.
+
 Both components implement `AudioProcessor` at the type level, but `esp_afe` is only safely usable behind `esp_audio_stack`. See the root [ESPHome Audio Stack README](../../../README.md) for the topology matrix.
 
 ## Quick start

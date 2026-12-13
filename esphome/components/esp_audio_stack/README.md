@@ -49,6 +49,13 @@ component. AEC uses the configured playback reference to estimate and reduce
 speaker echo; the result still depends on reference timing, levels and the
 physical enclosure. Playback does not guarantee wake-word detection.
 
+For a dedicated [wake-word microphone](../../../docs/WAKE_FILTER.md), keep
+Voice Assistant and calls on this processed mono output. On supported S3
+TDM hardware, `wake_filter` can read both physical microphones before
+`mic_mix: average` combines them for AEC. Only Micro Wake Word subscribes to
+the extra microphone. See [input selection](../../../docs/WAKE_FILTER.md#choose-the-input-for-calls-and-assist)
+for the passthrough and dual AFE layouts.
+
 If no processor is configured, the facade is still a coordinated full-duplex
 mic/speaker provider with converted raw microphone output. The parent AEC
 switch is an explicit bypass: disabling it publishes converted raw mic on this

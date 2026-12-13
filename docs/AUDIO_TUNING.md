@@ -178,9 +178,12 @@ Feedback represents its actual tap point and may exclude distortion generated
 later by the amplifier. Record a qualified operating range per board when no
 further correction is demonstrated; never silently clamp the user's Master.
 
-For ESP32-S3 dual TDM playback experiments, see the
-[calibrated wake-word microphone](WAKE_FILTER.md). It uses the two synchronized
-input taps described below for offline calibration.
+For wake words during playback, start with [on-device calibration](WAKE_FILTER.md#calibrate-on-the-device).
+It reads both TDM microphones before the AEC mix. This works even when
+`processor_input` is mono. The [offline calibration tool](WAKE_FILTER.md#make-an-offline-calibration)
+requires a separate dual-channel capture with two-channel `processor_input`
+and mono `reference`. Remove `esp_audio_capture` and test input before
+building the listening firmware.
 
 ## 3. Record what each stage actually receives
 
