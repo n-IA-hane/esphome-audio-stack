@@ -10,7 +10,8 @@ from test_volume_reference_runtime import method
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(scope="module", params=[False, True, "wake"], ids=["passthrough", "average", "wake"])
+@pytest.fixture(scope="module", params=[False, True, "wake", "primary"],
+                ids=["passthrough", "average", "wake", "primary"])
 def converter(tmp_path_factory, request):
     path = tmp_path_factory.mktemp("mic-delivery")
     source = (
@@ -98,9 +99,9 @@ int main(int argc,char**argv){
 #ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
       if(mics==2 && ref && !borrow){
         using esphome::esp_audio_stack::WakeInputPlanes;
-        assert(WakeInputPlanes::from(nullptr,count).secondary==nullptr);
+        assert(WakeInputPlanes::from(nullptr,nullptr,count).secondary==nullptr);
         int16_t storage[2*count+2]{},sum[count]{},feedback[count]{};
-        auto planes=WakeInputPlanes::from(storage+1,count);
+        auto planes=WakeInputPlanes::from(sum,storage+1,count);
         ESPAudioStack stack{c};
         AudioTaskCtx ctx{};
         ctx.rx_layout={uint8_t(stride),{offsets[0],offsets[1]},offsets[2]};
@@ -117,7 +118,7 @@ int main(int argc,char**argv){
           assert(planes.primary[i]==value(offsets[0],i*ratio));
           assert(planes.secondary[i]==value(offsets[1],i*ratio));
         }
-        assert(storage[0]==0 && storage[2*count+1]==0 && allocation_calls==before);
+        assert(storage[0]==0 && storage[WakeInputPlanes::EXTRA_PLANES*count+1]==0 && allocation_calls==before);
       }
 #endif
       assert(mono.front()==12345&&mono.back()==12345&&reference.front()==12345&&reference.back()==12345);
@@ -129,9 +130,9 @@ int main(int argc,char**argv){
     )
     executable = path / "conversion"
     args = ["g++", "-std=c++17", "-O2"]
-    if request.param:
+    if request.param in (True, "wake"):
         args.append("-DUSE_ESP_AUDIO_STACK_MIC_DOWNMIX")
-    if request.param == "wake":
+    if request.param in ("wake", "primary"):
         args.append("-DUSE_ESP_AUDIO_STACK_WAKE_FILTER")
     result = subprocess.run(
         [*args, str(cpp), "-o", str(executable)], capture_output=True, text=True

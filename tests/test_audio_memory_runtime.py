@@ -380,7 +380,7 @@ int main() {
 #ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
  assert(req.processor_mic_bytes==1024);
  int16_t storage[512]{}, mono[256]{};
- auto pair=WakeInputPlanes::from(storage,256);
+ auto pair=WakeInputPlanes::from(nullptr,storage,256);
  assert(pair.primary==storage && pair.secondary==storage+256);
  pair.primary[0]=INT16_MIN; pair.secondary[0]=INT16_MAX;
  pair.primary[1]=-2; pair.secondary[1]=-1;
@@ -576,3 +576,58 @@ int main() {
 }
 """
     compile_run(tmp_path, code, "-DUSE_ESP_AUDIO_STACK_MONO_RX", "-DUSE_ESP_AUDIO_STACK_MULTI_RX")
+
+
+def test_primary_aec_keeps_one_extra_plane_and_conditions_both_inputs(tmp_path):
+    pipeline = (COMPONENT / "audio_pipeline.cpp").read_text()
+    code = (
+        f'#include "{COMPONENT / "audio_buffer_requirements.h"}"\n'
+        f'#include "{COMPONENT / "audio_core_audio_utils.h"}"\n'
+        + r"""
+#include <cassert>
+#include <cstring>
+using namespace esphome::esp_audio_stack;
+namespace esp_audio_libs::gain {
+void apply(void*src,void*dst,int32_t gain,size_t samples,size_t){
+ auto*in=static_cast<int16_t*>(src);auto*out=static_cast<int16_t*>(dst);
+ for(size_t i=0;i<samples;i++)out[i]=int16_t((int64_t(in[i])*gain)>>31);
+}
+}
+struct AudioTaskCtx {
+ size_t rx_frame_bytes=12288,input_frame_bytes=1024,speaker_frame_bytes=3072;
+ size_t bus_frame_bytes=3072,output_frame_bytes=1024,input_frame_size=512;
+ unsigned speaker_channels=1,processor_mic_channels=1;
+ bool mic_separate=true,use_tdm_bus=true,use_stereo_aec_ref=false,use_tdm_ref=true;
+ bool processor_planar_input=false,correct_dc_offset=false;
+ int32_t input_gain_q31=INT32_MAX;
+ float input_gain_boost=1;
+ int16_t *mic_buffer=nullptr,*processor_mic_buffer=nullptr;
+};
+struct ESPAudioStack {
+ DcBlockerState dc_primary_,dc_secondary_;
+ void apply_input_conditioning_(AudioTaskCtx&);
+};
+"""
+        + method(pipeline, "void ESPAudioStack::apply_input_conditioning_(")
+        + r"""
+int main() {
+ AudioTaskCtx ctx;
+ auto req=AudioBufferRequirements::for_frame(ctx,true,true,true);
+ assert(req.mic_bytes==1024 && req.processor_mic_bytes==1024);
+ int16_t a[512],b[512];
+ ctx.mic_buffer=a;ctx.processor_mic_buffer=b;
+ auto planes=WakeInputPlanes::from(a,b,512);
+ assert(planes.primary==a && planes.secondary==b);
+ for(int i=0;i<512;i++){a[i]=400;b[i]=-200;}
+ ESPAudioStack stack{};
+ ctx.input_gain_boost=2;stack.apply_input_conditioning_(ctx);
+ assert(a[511]==800 && b[511]==-400);
+ ctx.input_gain_boost=1;ctx.input_gain_q31=1<<30;
+ stack.apply_input_conditioning_(ctx);
+ assert(a[511]==400 && b[511]==-200);
+ ctx.input_gain_q31=0;stack.apply_input_conditioning_(ctx);
+ for(int i=0;i<512;i++)assert(a[i]==0 && b[i]==0);
+}
+"""
+    )
+    compile_run(tmp_path, code, "-DUSE_ESP_AUDIO_STACK_WAKE_FILTER")

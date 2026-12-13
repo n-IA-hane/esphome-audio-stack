@@ -5,20 +5,27 @@
 
 namespace esphome::esp_audio_stack {
 
-#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
 // The processor may be unavailable until its first frame specification.
 // In that case the regular converter still supplies the mono input.
 struct WakeInputPlanes {
   int16_t *primary;
   int16_t *secondary;
 
-  static WakeInputPlanes from(int16_t *storage, size_t count) {
+#ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
+  static constexpr size_t EXTRA_PLANES = 2;
+  static WakeInputPlanes from(int16_t *, int16_t *storage, size_t count) {
     return {storage, storage == nullptr ? nullptr : storage + count};
   }
   void mix_into(int16_t *mono, size_t count) const {
     for (size_t i = 0; i < count; ++i)
       mono[i] = static_cast<int16_t>((static_cast<int32_t>(primary[i]) + secondary[i]) / 2);
   }
+#else
+  // With passthrough the ordinary mono input already holds the first plane.
+  static constexpr size_t EXTRA_PLANES = 1;
+  static WakeInputPlanes from(int16_t *mono, int16_t *storage, size_t) { return {mono, storage}; }
+#endif
 };
 #endif
 
@@ -36,19 +43,18 @@ struct AudioBufferRequirements {
   template<typename Frame>
   static AudioBufferRequirements for_frame(const Frame &ctx, bool have_rx, bool processor_buffers_needed,
                                           bool dual_mic_configured) {
-#if defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX) && !defined(USE_ESP_AUDIO_STACK_WAKE_FILTER)
-    // Downmix happens before the processor, even for two physical microphone slots.
-    const uint8_t worst_mic_ch = 1;
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+    const size_t extra_planes = dual_mic_configured ? WakeInputPlanes::EXTRA_PLANES : 0;
+#elif defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
     (void) dual_mic_configured;
+    const size_t extra_planes = 0;
 #else
-    const uint8_t worst_mic_ch = dual_mic_configured ? 2 : 1;
+    const size_t extra_planes = dual_mic_configured ? (ctx.processor_planar_input ? 1 : 2) : 0;
 #endif
     AudioBufferRequirements result{};
     result.rx_bytes = have_rx ? ctx.rx_frame_bytes : 0;
     result.mic_bytes = have_rx && ctx.mic_separate ? ctx.input_frame_bytes : 0;
-    result.processor_mic_bytes =
-        (processor_buffers_needed && worst_mic_ch > 1)
-            ? ctx.input_frame_bytes * (ctx.processor_planar_input ? 1 : worst_mic_ch) : 0;
+    result.processor_mic_bytes = processor_buffers_needed ? ctx.input_frame_bytes * extra_planes : 0;
     result.spk_bytes = ctx.speaker_frame_bytes;
     result.tx_ref_mono_bytes = (processor_buffers_needed && !ctx.use_tdm_bus && ctx.speaker_channels > 1 &&
                                       !ctx.use_stereo_aec_ref && !ctx.use_tdm_ref)

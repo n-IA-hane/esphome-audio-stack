@@ -548,6 +548,8 @@ bool ESPAudioStack::prepare_audio_context_(AudioTaskCtx &ctx, bool require_proce
     ESP_LOGE(TAG, "Microphone downmix requires a mono processor");
     return false;
   }
+#endif
+#if defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX) || defined(USE_ESP_AUDIO_STACK_WAKE_FILTER)
   capture_mic_channels = 2;
 #endif
   // Init multi-channel RX rate converter now that we know channel count
@@ -699,7 +701,7 @@ void ESPAudioStack::audio_session_() {
 
   ctx.rx_buffer = this->prealloc_rx_buffer_;
   ctx.mic_buffer = ctx.mic_separate ? this->prealloc_mic_buffer_ : ctx.rx_buffer;
-#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
   if (ctx.processor_spec_loaded)
 #else
   if (ctx.processor_mic_channels > 1)
@@ -1106,7 +1108,7 @@ bool ESPAudioStack::process_rx_passthrough_(AudioTaskCtx &ctx) {
 #if SOC_I2S_SUPPORTS_TDM && defined(USE_ESP_AUDIO_STACK_TDM_BUS)
 bool ESPAudioStack::process_rx_tdm_(AudioTaskCtx &ctx) {
   const uint8_t ts = ctx.rx_layout.stride;
-#ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
+#if defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX) || defined(USE_ESP_AUDIO_STACK_WAKE_FILTER)
   const bool dual_mic = ctx.tdm_second_mic_slot >= 0;
 #else
   const bool dual_mic = ctx.processor_mic_channels > 1 && ctx.tdm_second_mic_slot >= 0;
@@ -1128,10 +1130,10 @@ bool ESPAudioStack::process_rx_tdm_(AudioTaskCtx &ctx) {
     return false;
   }
   int16_t *ref_out = ctx.use_tdm_ref ? ctx.spk_ref_buffer : nullptr;
-#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
-  // Keep the two physical planes for the wake listener. The mono processor
-  // still consumes the original signed average, before input conditioning.
-  const auto planes = WakeInputPlanes::from(ctx.processor_mic_buffer, ctx.input_frame_size);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
+  // Capture geometry belongs to the two physical microphones. A mono
+  // processor can consume either their average or the first plane.
+  const auto planes = WakeInputPlanes::from(ctx.mic_buffer, ctx.processor_mic_buffer, ctx.input_frame_size);
   const bool planar = planes.secondary != nullptr;
   auto *primary = planes.primary;
   auto *secondary = planes.secondary;
@@ -1296,17 +1298,20 @@ bool ESPAudioStack::process_rx_mono_effects_(AudioTaskCtx &ctx) {
 void ESPAudioStack::apply_input_conditioning_(AudioTaskCtx &ctx) {
   // Fused loop: DC offset + input gain staging in one pass when DC or positive
   // boost is needed. Pure input attenuation uses esp-audio-libs Q31 below.
-  // For dual-mic: mic1 is in mic_buffer, mic2 is in processor_mic_buffer[i*2+1]
-  // (both filled by the multi-channel rate converter). Apply DC+input gain on
-  // both, update in-place. SPH0645 32-bit slots must use these per-channel
-  // HPFs (dc_primary_ / dc_secondary_); a single delay line over interleaved
-  // L,R,L,R becomes an L-R canceller. When neither DC nor input gain is needed,
-  // processor_mic_buffer (dual_mic case) is left as-is: the multi-channel rate
-  // converter has already produced correct values for both mics.
+  // Keep the two physical HPF states separate. A single filter across
+  // interleaved L,R,L,R input becomes an L-R canceller.
   const bool do_dc = ctx.correct_dc_offset;
   const bool do_input_gain_q31 = ctx.input_gain_q31 != INT32_MAX;
   const bool do_input_gain_boost = ctx.input_gain_boost != 1.0f;
+#if defined(USE_ESP_AUDIO_STACK_WAKE_FILTER) && !defined(USE_ESP_AUDIO_STACK_MIC_DOWNMIX)
+  // The primary plane also feeds the mono AEC. Condition the wake pair
+  // identically even though that processor only accepts one channel.
+  constexpr bool planar = true;
+  const bool dual_mic = ctx.processor_mic_buffer != nullptr;
+#else
+  const bool planar = ctx.processor_planar_input;
   const bool dual_mic = ctx.processor_mic_channels > 1 && ctx.processor_mic_buffer != nullptr;
+#endif
 
   if (do_dc || do_input_gain_boost) {
     const float boost = ctx.input_gain_boost;
@@ -1322,9 +1327,7 @@ void ESPAudioStack::apply_input_conditioning_(AudioTaskCtx &ctx) {
       ctx.mic_buffer[i] = s1;
 
       if (dual_mic) {
-        // mic2 already in processor_mic_buffer interleaved by multi-channel
-        // rate conversion.
-        const size_t secondary_index = ctx.processor_planar_input ? i : i * 2 + 1;
+        const size_t secondary_index = planar ? i : i * 2 + 1;
         int16_t s2 = ctx.processor_mic_buffer[secondary_index];
         if (do_dc) {
           s2 = this->dc_secondary_.process(s2);
@@ -1332,7 +1335,7 @@ void ESPAudioStack::apply_input_conditioning_(AudioTaskCtx &ctx) {
         if (do_input_gain_boost) {
           s2 = scale_sample(s2, boost);
         }
-        if (!ctx.processor_planar_input) ctx.processor_mic_buffer[i * 2] = s1;
+        if (!planar) ctx.processor_mic_buffer[i * 2] = s1;
         ctx.processor_mic_buffer[secondary_index] = s2;
       }
     }
@@ -1347,7 +1350,7 @@ void ESPAudioStack::apply_input_conditioning_(AudioTaskCtx &ctx) {
     }
     if (dual_mic) {
       auto *processor_bytes = reinterpret_cast<uint8_t *>(ctx.processor_mic_buffer);
-      const size_t processor_samples = ctx.input_frame_size * (ctx.processor_planar_input ? 1 : ctx.processor_mic_channels);
+      const size_t processor_samples = ctx.input_frame_size * (planar ? 1 : ctx.processor_mic_channels);
       const size_t processor_bytes_len = processor_samples * sizeof(int16_t);
       if (ctx.input_gain_q31 == 0) {
         memset(processor_bytes, 0, processor_bytes_len);
@@ -1601,19 +1604,13 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
       if (filter != nullptr && filter->owns(slot.ctx)) {
         // The calibrated output belongs exclusively to this microphone. Never
         // change the processed frame shared by Assist, calls and other listeners.
-        if (filter->muted()) {
+        if (filter->muted() || ctx.input_gain_q31 == 0) {
           filter->reset();
           continue;
         }
-#ifdef USE_ESP_AUDIO_STACK_MIC_DOWNMIX
-        const auto planes = WakeInputPlanes::from(ctx.processor_mic_buffer, ctx.input_frame_size);
+        const auto planes = WakeInputPlanes::from(ctx.mic_buffer, ctx.processor_mic_buffer, ctx.input_frame_size);
         const auto *primary = planes.primary;
         const auto *secondary = planes.secondary;
-#else
-        const auto *primary = ctx.mic_buffer;
-        const auto *secondary = ctx.processor_planar_input && ctx.processor_mic_channels == 2
-                                    ? ctx.processor_mic_buffer : nullptr;
-#endif
         const bool ready = ctx.use_tdm_ref && ctx.processor_ready && secondary != nullptr &&
                            ctx.input_frame_size == ctx.current_output_frame_size && ctx.output_buffer == ctx.aec_output;
 #ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
