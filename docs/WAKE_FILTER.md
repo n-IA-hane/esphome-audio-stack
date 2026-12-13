@@ -64,11 +64,12 @@ same Audio Stack. Use one of the following combinations.
 | `esp_aec` | `average` | The mean of both microphones, then mono echo cancellation. This is the unified Box V2 FULL preset's default. |
 | `esp_aec` | `passthrough` | The first microphone, then mono echo cancellation. Box V2 keeps slot 0 for calls even if `swap_afe_microphones` is set. |
 | `esp_afe` | `passthrough` | The mono output of the dual-microphone audio front end with speech enhancement and blind source separation (SE/BSS). |
+| `esp_afe` | `average` | Both microphones averaged before mono AFE. The reference stays separate. |
 
-All three give the wake filter **both** microphones and the reference.
-Standalone AEC needs no BSS. Dual AFE still runs BSS for its own processed
-output. The Box V2 package skips the wake filter with mono AFE
-(`esp_afe` and `mic_mix: average`).
+All four layouts keep both microphone planes available to the wake filter.
+The calibrated filter operates on those separate inputs during playback.
+When the filter is inactive, the wake listener receives the ordinary
+processed output. Only a custom dual-input AFE needs SE/BSS.
 
 Averaging can weaken parts of a voice if sound reaches the microphones out
 of phase. If that happens, compare the two AEC modes on the same board,

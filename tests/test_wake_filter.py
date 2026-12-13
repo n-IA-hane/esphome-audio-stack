@@ -210,6 +210,7 @@ def test_calibration_checks_capture_pairs_and_writes_only_coefficients(tmp_path)
         ("auto", None),
         ("auto_seed", None),
         ("auto_aec", None),
+        ("auto_afe_average", None),
         ("auto_primary", None),
         ("auto_single", "dual TDM slot order"),
         ("auto_wrong_port", "dedicated 48 kHz"),
@@ -254,8 +255,9 @@ def test_microphone_binding(tmp_path, variant, error):
             doc["esp_audio_stack"]["tdm_mic_slots"] = [0]
     else:
         del doc["esp_aec"]
-        doc["esp_afe"] = {"id": "processor", "mic_num": 2, "se_enabled": True}
-        doc["esp_audio_stack"]["mic_mix"] = "passthrough"
+        average = variant == "auto_afe_average"
+        doc["esp_afe"] = {"id": "processor", "mic_num": 1 if average else 2, "se_enabled": not average}
+        doc["esp_audio_stack"]["mic_mix"] = "average" if average else "passthrough"
     if variant != "default":
         profile = {
             "source": "focused" if variant == "self" else "mic",
@@ -344,7 +346,7 @@ def test_microphone_binding(tmp_path, variant, error):
         defines = (tmp_path / "build/src/esphome/core/defines.h").read_text()
         assert ("USE_ESP_AUDIO_STACK_WAKE_CALIBRATION" in defines) == auto
         assert ("->configure_calibration(" in main) == auto
-        assert ("->configure_uncalibrated(" in main) == (variant in ("auto", "auto_aec", "auto_primary"))
+        assert ("->configure_uncalibrated(" in main) == (variant in ("auto", "auto_aec", "auto_primary", "auto_afe_average"))
         assert ("->set_output_limit(32)" in main) == (variant == "spectrum")
 
 

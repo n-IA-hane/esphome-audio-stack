@@ -578,6 +578,28 @@ A fixed selection in one room is evidence about that configuration. Repeat
 on other microphone geometries and processor versions before changing a
 board default. Wake-word detection rates measure a different path.
 
+### What a controlled second-input test showed
+
+An ESP32-S3 running ESP-SR 2.6.2 used SR High Performance, MMR input,
+AEC and BSS, with WakeNet disabled. Separate runs used WebRTC VAD and
+VADNet 1 Medium with channel triggering enabled for VADNet. Each run
+started a fresh AFE with identical input for the first 16,384 samples.
+Changing only the second microphone to silence, noise or shifted speech
+changed both BSS outputs. Across 98,304 output samples per condition the
+returned mono signal matched the unchanged baseline exactly. Silencing
+the first input instead changed 81,705 samples. Identical control runs
+matched exactly.
+
+With speech on the second input alone and a silent reference, VADNet
+reported speech in 96 of 128 frames while every delivered sample was zero.
+The silence control yielded zero speech frames. These are digital input
+tests on one board. They demonstrate that detection can use the second
+input without delivering its speech to the application. For this use
+case start with `mic_mix: average`, `mic_num: 1`, `se_enabled: false`
+and `ns_enabled: true`. Keep the playback reference separate. The optional
+wake filter can still use both physical inputs. Dual-input BSS remains
+available for custom profiles and experiments.
+
 ### Compare BSS output selection offline
 
 Enable both AFE output points above in the same capture. Run the analyzer on
