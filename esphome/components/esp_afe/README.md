@@ -44,8 +44,10 @@ to remove them.
 ### What reaches Micro Wake Word
 
 The AFE sends its selected mono output (`result->data`) to the microphone
-pipeline. Micro Wake Word listens downstream. Its detection cannot tell the
-AFE which separated voice to follow. With WakeNet disabled, ESP-SR can
+pipeline. Calls and Assist use this stream. Micro Wake Word normally listens
+to the same stream. The optional [wake filter](../../../docs/WAKE_FILTER.md)
+uses the two microphone inputs separately during playback. Neither detector
+route tells the AFE which separated voice to follow. With WakeNet disabled, ESP-SR can
 [fall back to an echo-cancelled channel](https://github.com/espressif/esp-sr/issues/271#issuecomment-7028447621).
 Separated voices can exchange output positions during playback. A fixed
 output index is unreliable for tracking a speaker.
@@ -53,7 +55,8 @@ output index is unreliable for tracking a speaker.
 This component sets `vad_model_name` to `nullptr`, which selects WebRTC VAD.
 Enabling `vad_enable_channel_trigger` does not install a VADNet model.
 [Check output selection](../../../docs/AUDIO_TUNING.md#compare-bss-output-selection-offline)
-before attributing any recognition change to separation.
+before attributing any recognition change to separation. For calls, also
+[compare the audio at the receiver](../../../docs/AUDIO_TUNING.md#evaluate-source-separation-in-calls).
 
 ## Microphone layout
 

@@ -537,6 +537,47 @@ calls and return values. It adds no model or inference observer. Session,
 overflow and payload checksums are evidence to validate, not acoustic proof.
 Keep it false for ordinary capture and normal firmware.
 
+### Evaluate source separation in calls
+
+A dual-microphone AFE can run blind source separation (BSS) while delivering
+one mono signal to the call. A separated output can contain contributions
+from both physical microphones. A channel number alone cannot tell you which
+microphone or speaker you are hearing.
+
+Three observations answer different questions.
+
+| Observation | What it establishes |
+| --- | --- |
+| The AFE reports speech | A detector found speech. It does not identify the intended talker. |
+| The selected samples match one separated output | That output reached the AFE's mono result for this block. |
+| Speech stays clear and the competing voice gets quieter at the receiver | The listener benefits in this particular acoustic setup. |
+
+With WakeNet disabled, ESP-SR can [select an echo-cancelled fallback](https://github.com/espressif/esp-sr/issues/271#issuecomment-7028447621).
+The `vad_enable_channel_trigger` option requests VAD-based selection.
+Stock `esp_afe` uses WebRTC VAD. Turning on this option does not load a
+VADNet model. Check the actual AFE pipeline at startup. Dual SE/BSS can
+take precedence over noise suppression even when `ns_enabled` was requested.
+
+1. Use the same board, input order, gains, codec, call direction and processing
+   mode. Compare mono AFE with noise suppression against dual AFE, first with
+   default selection and then with VAD selection. Keep the primary microphone
+   fixed. Averaging the microphones changes the input and needs its own test.
+2. In each call record room noise, the intended talker alone, a separate
+   interfering source alone, then both. Verify that both sources are audible
+   at the receiver. Repeat with their positions exchanged. Include a separate
+   far-end speech and double-talk test to assess echo cancellation.
+3. [Check synchronized outputs](#compare-bss-output-selection-offline).
+   Count exact matches, ambiguous or constant blocks, changes of selection
+   and gaps. Verify speech activity during the overlap. Repeat at realistic
+   levels and reject clipped or incomplete recordings.
+4. Compare the received audio for speech clarity, lost syllables, interference,
+   echo and switching artifacts. Check RTP continuity, CPU load and memory
+   separately. Matching packet counts cannot establish speech quality.
+
+A fixed selection in one room is evidence about that configuration. Repeat
+on other microphone geometries and processor versions before changing a
+board default. Wake-word detection rates measure a different path.
+
 ### Compare BSS output selection offline
 
 Enable both AFE output points above in the same capture. Run the analyzer on
