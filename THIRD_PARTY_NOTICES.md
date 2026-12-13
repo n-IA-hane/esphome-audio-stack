@@ -10,6 +10,7 @@ Component Manager when the corresponding YAML feature is used:
 | `espressif/esp_audio_effects` | Rate, bit-depth and channel conversion. |
 | `espressif/esp_codec_dev` | Hardware codec control and codec-backed I2S. |
 | `espressif/esp-sr`, `espressif/esp-dl` | Standalone AEC and AFE support. |
+| `espressif/esp-dsp` | Optional microphone wake filter (FIR and biquad processing). |
 | `espressif/gmf_ai_audio` | Single-mic and dual-mic GMF-backed AFE pipeline. ESPHome fetches `elements/gmf_ai_audio` from `https://github.com/espressif/esp-gmf.git` at ref `622c7e1e0e0ed1a9742b51d5f00a118baf554700`. |
 
 Their upstream licenses apply. Firmware using Espressif-restricted components is

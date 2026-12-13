@@ -4,7 +4,7 @@ import math
 
 import esphome.codegen as cg
 from esphome.components import microphone, speaker
-from esphome.components.esp32 import get_esp32_variant
+from esphome.components.esp32 import add_idf_component, get_esp32_variant
 from esphome.components.esp32.const import VARIANT_ESP32S3
 import esphome.final_validate as fv
 import esphome.config_validation as cv
@@ -242,6 +242,7 @@ async def to_code(config):
         auto = profile["calibration"] == "automatic"
         cal = profile.get("initial_profile") if auto else profile["calibration"]
         cg.add_define("USE_ESP_AUDIO_STACK_WAKE_FILTER")
+        add_idf_component(name="espressif/esp-dsp", ref="1.8.2")
         src = await cg.get_variable(profile["source"])
         filt = cg.new_Pvariable(profile[CONF_ID])
         if cal:

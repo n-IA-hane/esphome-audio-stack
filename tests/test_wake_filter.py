@@ -330,6 +330,11 @@ def test_microphone_binding(tmp_path, variant, error):
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         main = (tmp_path / "build/src/main.cpp").read_text()
+        deps = yaml.safe_load((tmp_path / "build/src/idf_component.yml").read_text())["dependencies"]
+        if variant == "default":
+            assert "espressif/esp-dsp" not in deps
+        else:
+            assert deps["espressif/esp-dsp"]["version"] == "1.8.2"
         auto = variant.startswith("auto")
         assert ("audio_bus->set_wake_filter(" in main) == (variant != "default")
         assert ("->set_residual_profile(" in main) == (
