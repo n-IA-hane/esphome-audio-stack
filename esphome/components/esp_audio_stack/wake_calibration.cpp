@@ -30,8 +30,12 @@ struct WakeSession {
   static_assert(sizeof(Recording) >= sizeof(WakeFit::Matrix));
   void begin_recording() { new (&recording) Recording; }
   WakeFit::Matrix &begin_solve() { return *new (&matrix) WakeFit::Matrix; }
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  uint64_t input_power{}, processed_power{};
+  uint32_t measured{};
+#endif
   WakeProfile result;
-  bool validation;
+  bool validation{false};
   std::atomic<bool> done{false};
   bool ok;
 };
@@ -42,7 +46,11 @@ void WakeProfile::seal() {
   checksum = crc32(0, reinterpret_cast<const uint8_t *>(this), offsetof(WakeProfile, checksum));
 }
 bool WakeProfile::valid(uint32_t expected) const {
-  if (version != VERSION || layout != expected ||
+  bool supported = version == VERSION;
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  supported = supported || version == PROCESSED;
+#endif
+  if (!supported || layout != expected ||
       checksum != crc32(0, reinterpret_cast<const uint8_t *>(this), offsetof(WakeProfile, checksum)))
     return false;
   if (!(gain >= 0 && gain <= 37.5f && reference_gain >= 0 && reference_gain <= 37.5f && balance >= .1f &&
@@ -154,7 +162,10 @@ uint8_t WakeCalibration::calibration_progress() const {
 // Single writer. The main loop first closes admission, then waits for the
 // in-flight copy before starting the solver or releasing its workspace.
 bool WakeCalibration::calibration_frame(WakeFilter &filter, const int16_t *a, const int16_t *b, const int16_t *ref,
-                                        size_t len) {
+                                        size_t len, const int16_t *processed) {
+#ifndef USE_ESP_AFE_P4_MONO_NS
+  (void) processed;
+#endif
   if (auto *p = pending_.load()) {
     filter.install(*p);
     pending_.store(nullptr);
@@ -169,6 +180,18 @@ bool WakeCalibration::calibration_frame(WakeFilter &filter, const int16_t *a, co
         std::memcpy(session_->recording.pcm[0] + i, a, len * 2);
         std::memcpy(session_->recording.pcm[1] + i, b, len * 2);
         std::memcpy(session_->recording.pcm[2] + i, ref, len * 2);
+#ifdef USE_ESP_AFE_P4_MONO_NS
+        // Compare both raw microphones with the ordinary processor output
+        // on the independent verification pass, after the first 512 ms.
+        if (processed && session_->validation && i >= 8192) {
+          for (size_t j = 0; j < len; ++j) {
+            session_->input_power += int32_t(a[j]) * a[j];
+            session_->input_power += int32_t(b[j]) * b[j];
+            session_->processed_power += int32_t(processed[j]) * processed[j];
+          }
+          session_->measured += len;
+        }
+#endif
         samples_ = i + len;
         if (i + len == SAMPLE_COUNT) recording_ = false;
       }
@@ -204,6 +227,18 @@ void WakeCalibration::compute_(void *ctx) {
 
 bool WakeCalibration::save_() {
   auto &p = session_->result;
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  // Require a populated output and at least 12 dB of echo attenuation.
+  // A silent or incomplete capture cannot qualify the processed path.
+  const auto &s = *session_;
+  if (s.measured >= SAMPLE_COUNT * 3 / 4 && s.processed_power > s.measured &&
+      s.processed_power * 32 <= s.input_power)
+    p.version = WakeProfile::PROCESSED;
+  ESP_LOGI(CAL_TAG, "Verification: %u samples, input=%llu, output=%llu, path=%s",
+           unsigned(s.measured), static_cast<unsigned long long>(s.input_power),
+           static_cast<unsigned long long>(s.processed_power),
+           p.version == WakeProfile::PROCESSED ? "processed" : "spatial");
+#endif
   p.seal();
   if (!p.valid(layout_)) return false;
   auto &dest = preferences_[slot_ ^ 1];
@@ -270,6 +305,7 @@ void WakeCalibration::calibration_loop() {
       else {
         samples_ = 0;
         s.begin_recording();
+        s.validation = true;
         validation_ = true;
         stage_ = Stage::PLAY;
         status_ = "Measuring again";

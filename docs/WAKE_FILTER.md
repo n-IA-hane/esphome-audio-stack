@@ -118,11 +118,23 @@ after calibration do not invalidate the profile.
 
 On the landscape and portrait FULL presets add `wake_filter` to
 `firmware_features` alongside `voice` and `wake_word`. Both physical
-microphones feed the wake detector separately. The echo reference remains
-separate and Assist and VoIP receive the processed microphone average.
+microphones and the electrical reference are available separately to the
+wake filter. Assist and VoIP receive the processed microphone average.
 Run calibration on the actual device. Coefficients from an S3 or another
 enclosure cannot describe the P4 speaker and microphone geometry. P4
-support is experimental and needs acoustic qualification.
+support is experimental.
+
+On pre-v3 P4 boards using mono AFE, automatic calibration also compares
+the ordinary processed microphone with both physical inputs during the
+independent verification sound. If the processed signal contains at least
+12 dB less power and the capture is complete and non-silent, the wake
+listener can use that signal directly with gentle pre-emphasis and a
+bounded soft limiter. This skips the spatial FFT and FIR work on that
+path. Otherwise it uses the calibrated spatial filter. Both paths require
+the usual successful fit and validation. Calibration writes the choice
+together with the profile. Recalibrate after changing audio processing.
+The S3 keeps its existing spatial filter. Neither route changes the
+detector's threshold, the call stream or the audio passed to Assist.
 
 ### Controls and status
 
@@ -239,8 +251,9 @@ filter frame is priming, or the required planar layout is unavailable.
 The detector keeps its own history. Check missed words and false wakes
 with the same playback, including transitions into and out of playback.
 The filter uses fixed scratch storage and ESP-DSP kernels. On the S3 it
-uses the AES3 FIR. On the P4 it uses FIRD with a factor of one to retain
-the original rate and select the optimized ARP4 path when available.
+uses the AES3 FIR. The P4 uses the ESP-DSP C FIR and biquad kernels.
+With ESP-DSP 1.8.2 the ARP4 biquad returned an unreliable status and
+an instruction fault was observed inside the ARP4 FIRD on revision 1.3.
 Only explicit calibration starts a temporary worker. Removing the second
 entry and reconnecting the detector to the original microphone excludes the
 filter at compile time.

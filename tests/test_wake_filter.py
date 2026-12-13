@@ -1,4 +1,4 @@
-"""Contract checks for the optional S3 wake-word filter."""
+"""Contract checks for the optional wake-word filter."""
 
 from pathlib import Path
 import subprocess
@@ -32,12 +32,16 @@ def test_identification_rejects_bad_audio_and_recovers_known_delays():
         fit(triple)
 
 
-def test_dsp_contract_and_reference_gate(tmp_path):
+@pytest.mark.parametrize("target", ["ESP32S3", "ESP32P4"])
+def test_dsp_contract_and_reference_gate(tmp_path, target):
+    # Expose only the safe symbols for each target. P4 must not call the
+    # generic biquad (ARP4), the decimating ARP4 FIR, or Xtensa assembly.
     # Host stand-ins use ESP-DSP's oldest-first FIR and biquad equations.
     for folder in ("esphome/core", "esphome/components/microphone"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "esphome/core/defines.h").write_text(
         "#define USE_ESP_AUDIO_STACK_WAKE_FILTER\n"
+        f"#define CONFIG_IDF_TARGET_{target} 1\n"
     )
     (tmp_path / "esphome/components/microphone/microphone.h").write_text("""
 #include <cstdint>
@@ -55,14 +59,22 @@ struct fir_f32_t{float *c,*d;int n,pos;};
 inline int dsps_fir_init_f32(fir_f32_t*f,float*c,float*d,int n){
  *f={c,d,n,0};for(int i=0;i<n;++i)d[i]=0;return 0;
 }
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+inline int dsps_fir_f32_ansi(fir_f32_t*f,const float*x,float*y,int n){
+#else
 inline int dsps_fir_f32_aes3(fir_f32_t*f,const float*x,float*y,int n){
+#endif
  while(n--){f->d[f->pos]=*x++;f->pos=(f->pos+1)%f->n;
  float sum=0;for(int j=0;j<f->n;++j)sum+=f->c[j]*f->d[(f->pos+j)%f->n];*y++=sum;}
  return 0;
 }
 """)
     (tmp_path / "dsps_biquad.h").write_text("""
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+inline int dsps_biquad_f32_ansi(const float*x,float*y,int n,float*c,float*w){
+#else
 inline int dsps_biquad_f32(const float*x,float*y,int n,float*c,float*w){
+#endif
  while(n--){float d=*x++-c[3]*w[0]-c[4]*w[1];*y++=c[0]*d+c[1]*w[0]+c[2]*w[1];
  w[1]=w[0];w[0]=d;}return 0;
 }

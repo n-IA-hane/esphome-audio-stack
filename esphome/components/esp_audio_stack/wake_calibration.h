@@ -18,6 +18,10 @@ class WakeFilter;
 struct WakeSession;
 
 struct WakeProfile {
+#ifdef USE_ESP_AFE_P4_MONO_NS
+  // Same serialized layout. The version records the chosen signal path.
+  static constexpr uint32_t PROCESSED = 0x57414B02;
+#endif
   uint32_t version, layout, sequence;
   float gain, reference_gain, balance;
   float weights[208], residual[129];
@@ -40,7 +44,8 @@ class WakeCalibration {
   bool is_calibrating() const { return stage_ != Stage::IDLE; }
   uint8_t calibration_progress() const;
   const char *calibration_status() const { return status_; }
-  bool calibration_frame(WakeFilter &filter, const int16_t *a, const int16_t *b, const int16_t *ref, size_t len);
+  bool calibration_frame(WakeFilter &filter, const int16_t *a, const int16_t *b, const int16_t *ref, size_t len,
+                         const int16_t *processed = nullptr);
 
  private:
   enum class Stage : uint8_t { IDLE, PLAY, COMPUTE, STOP };

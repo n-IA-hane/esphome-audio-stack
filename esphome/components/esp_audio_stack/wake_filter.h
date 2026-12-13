@@ -19,6 +19,8 @@
 #include "dsps_fir.h"
 #include "esphome/components/microphone/microphone.h"
 
+#include "wake_presence.h"
+
 namespace esphome::esp_audio_stack {
 
 // An optional calibrated, near-end speech estimate for a dedicated wake-word
@@ -45,6 +47,9 @@ class WakeFilter
     gain_ = profile.gain;
     reference_gain_ = profile.reference_gain;
     balance_ = profile.balance;
+#ifdef USE_ESP_AFE_P4_MONO_NS
+    prefer_processed_ = profile.version == WakeProfile::PROCESSED;
+#endif
   }
 #endif
   template <typename Mic>
@@ -60,6 +65,9 @@ class WakeFilter
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
   void set_residual_profile(const float *leakage) { residual_ = WakeResidual::create(leakage); }
   void set_output_limit(float limit) {
+#if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
+    presence_.set_limit(limit);
+#endif
     if (residual_) residual_->level.set_limit(limit);
   }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
@@ -80,6 +88,9 @@ class WakeFilter
   void reset() {
     active_ = false;
     hold_ = 0;
+#if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
+    presence_.reset();
+#endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
     if (residual_) residual_->level.reset();
 #endif
@@ -112,6 +123,12 @@ class WakeFilter
       reset();
       return nullptr;
     }
+#if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
+    if (prefer_processed_ && normal != nullptr) {
+      presence_.convert(normal, output_, FRAME);
+      return output_;
+    }
+#endif
     unsigned level = 0;
     for (size_t j = 0; j < len; j += 4) level += std::abs(int(ref[j]));
     // About -46 dBFS mean absolute reference, with a 352 ms tail.
@@ -145,7 +162,7 @@ class WakeFilter
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
       if (residual_) {
         for (size_t j = 0; j < BLOCK; j++) input_[j] = float(a[base + j]) * residual_->scale(base + j);
-        if (dsps_biquad_f32(input_, delay_a_ + 47, BLOCK, hp1_, state_[0]) != ESP_OK) return fail_();
+        if (biquad_(input_, delay_a_ + 47, BLOCK, hp1_, state_[0]) != ESP_OK) return fail_();
       } else
 #endif
           if (!highpass_(a + base, delay_a_ + 47, state_[0]))
@@ -159,7 +176,7 @@ class WakeFilter
         const float v = b[base + j];
         input_[j] = v * std::abs(v) * (1.0f / 4096.0f);
       }
-      if (dsps_biquad_f32(input_, delay_d_ + 24, BLOCK, hp1_, state_[3]) != ESP_OK ||
+      if (biquad_(input_, delay_d_ + 24, BLOCK, hp1_, state_[3]) != ESP_OK ||
           !run_fir_(&distortion_fir_, delay_d_, tmp_))
         return fail_();
       for (size_t j = 0; j < BLOCK; j++) input_[j] = delay_a_[j] - (estimate_[j] + tmp_[j]);
@@ -167,7 +184,7 @@ class WakeFilter
       std::memcpy(delay_d_, delay_d_ + BLOCK, 24 * sizeof(float));
       std::memcpy(delay_a_, delay_a_ + BLOCK, 47 * sizeof(float));
       std::memcpy(delay_r_, delay_r_ + BLOCK, 36 * sizeof(float));
-      if (dsps_biquad_f32(input_, tmp_, BLOCK, hp2_, state_[4]) != ESP_OK) return fail_();
+      if (biquad_(input_, tmp_, BLOCK, hp2_, state_[4]) != ESP_OK) return fail_();
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
       if (residual_) {
         for (size_t j = 0; j < BLOCK; j++) residual_->frame[base + j] = tmp_[j] * 4.f;
@@ -192,19 +209,21 @@ class WakeFilter
 
  protected:
   static constexpr size_t FRAME = 256, BLOCK = 64;
-  // The P4 has an optimized decimating FIR. A factor of one keeps the
-  // original rate and coefficient order. It returns samples, not esp_err_t.
-  static int init_fir_(fir_f32_t *fir, float *taps, float *history, int length) {
+  // ESP-DSP 1.8.2 ARP4 biquad returns an uninitialized status register.
+  // Its FIRD kernel also faulted during playback on a rev 1.3 panel.
+  // Use the ordinary FIR and checked C implementations on P4. These use
+  // hardware floating point without explicit hardware loops.
+  static int biquad_(float *in, float *out, int n, float *coeff, float *state) {
 #ifdef CONFIG_IDF_TARGET_ESP32P4
-    return dsps_fird_init_f32(fir, taps, history, length, 1);
+    return dsps_biquad_f32_ansi(in, out, n, coeff, state);
 #else
-    return dsps_fir_init_f32(fir, taps, history, length);
+    return dsps_biquad_f32(in, out, n, coeff, state);
 #endif
   }
 
   static bool run_fir_(fir_f32_t *fir, float *input, float *output) {
 #ifdef CONFIG_IDF_TARGET_ESP32P4
-    return dsps_fird_f32(fir, input, output, BLOCK) == BLOCK;
+    return dsps_fir_f32_ansi(fir, input, output, BLOCK) == ESP_OK;
 #else
     return dsps_fir_f32_aes3(fir, input, output, BLOCK) == ESP_OK;
 #endif
@@ -212,7 +231,7 @@ class WakeFilter
 
   bool highpass_(const int16_t *src, float *dst, float *state) {
     for (size_t i = 0; i < BLOCK; i++) input_[i] = src[i];
-    return dsps_biquad_f32(input_, dst, BLOCK, hp1_, state) == ESP_OK;
+    return biquad_(input_, dst, BLOCK, hp1_, state) == ESP_OK;
   }
   const int16_t *fail_() {
     reset();
@@ -232,9 +251,9 @@ class WakeFilter
     std::memset(delay_d_, 0, sizeof(delay_d_));
     std::memset(delay_a_, 0, sizeof(delay_a_));
     std::memset(delay_r_, 0, sizeof(delay_r_));
-    return init_fir_(&distortion_fir_, weights_ + 160, history_d_, 48) == ESP_OK &&
-           init_fir_(&mic_fir_, weights_, history_b_, 96) == ESP_OK &&
-           init_fir_(&ref_fir_, weights_ + 96, history_r_, 64) == ESP_OK;
+    return dsps_fir_init_f32(&distortion_fir_, weights_ + 160, history_d_, 48) == ESP_OK &&
+           dsps_fir_init_f32(&mic_fir_, weights_, history_b_, 96) == ESP_OK &&
+           dsps_fir_init_f32(&ref_fir_, weights_ + 96, history_r_, 64) == ESP_OK;
   }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
   std::atomic<uint32_t> frames_{}, time_{}, max_{};
@@ -248,20 +267,17 @@ class WakeFilter
   // ESP-DSP requires 16-byte alignment and four extra floats per delay line.
   alignas(16) float weights_[208], history_b_[100], history_r_[68], history_d_[52], state_[5][4];
   // The Xtensa biquad prefetches one extra float at the end of the last iteration.
-  // The P4 FIRD kernel preloads one more input. Both delay lines already
-  // include history beyond BLOCK. Pad the temporary input as well.
-#ifdef CONFIG_IDF_TARGET_ESP32P4
-  static constexpr size_t FIR_PAD = 4;
-#else
-  static constexpr size_t FIR_PAD = 0;
-#endif
-  alignas(16) float input_[BLOCK + 4]{}, tmp_[BLOCK + FIR_PAD]{}, estimate_[BLOCK];
+  alignas(16) float input_[BLOCK + 4]{}, tmp_[BLOCK], estimate_[BLOCK];
   // Estimate a[t] from b[t-48..t+47] and ref[t-52..t+11].
   alignas(16) float delay_a_[47 + BLOCK], delay_r_[36 + BLOCK], delay_d_[24 + BLOCK];
   int16_t output_[FRAME];
   fir_f32_t mic_fir_{}, ref_fir_{}, distortion_fir_{};
   int hold_{};
   bool active_{false};
+#if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
+  bool prefer_processed_{false};
+  WakePresence presence_;
+#endif
 };
 }  // namespace esphome::esp_audio_stack
 #endif

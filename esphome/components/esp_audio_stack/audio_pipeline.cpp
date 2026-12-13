@@ -1616,7 +1616,8 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
 #ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
         // Capture at the same boundary used to predict echo. While the
         // speaker is being measured only the wake listener is suspended.
-        if (filter->calibration_frame(*filter, primary, secondary, ctx.spk_ref_buffer, ready ? ctx.input_frame_size : 0)) {
+        if (filter->calibration_frame(*filter, primary, secondary, ctx.spk_ref_buffer, ready ? ctx.input_frame_size : 0,
+                                      ctx.output_buffer)) {
           filter->reset();
           continue;
         }

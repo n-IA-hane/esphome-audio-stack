@@ -9,8 +9,8 @@ import pytest
 DSP = Path(__file__).resolve().parents[1] / "esphome/components/esp_audio_stack"
 
 
-@pytest.fixture(scope="module")
-def calibration(tmp_path_factory):
+@pytest.fixture(scope="module", params=[False, True], ids=["standard", "p4-mono"])
+def calibration(tmp_path_factory, request):
     root = tmp_path_factory.mktemp("wake-calibration")
     # Keep the TU intact. Only the hardware, preferences, RTOS and the
     # consumer of a completed profile are replaced at the include boundary.
@@ -28,7 +28,7 @@ def calibration(tmp_path_factory):
         path = root / header
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    (root / "esphome/core/defines.h").write_text(PLATFORM)
+    (root / "esphome/core/defines.h").write_text(PLATFORM + ("\n#define USE_ESP_AFE_P4_MONO_NS\n" if request.param else ""))
     (root / "esp_audio_stack.h").write_text(STACK)
     (root / "test.cpp").write_text(HARNESS)
     binary = root / "test"
@@ -52,7 +52,7 @@ def calibration(tmp_path_factory):
 
 
 @pytest.mark.parametrize(
-    "case", ["capture", "cancel", "reject", "master", "storage", "sync_error"]
+    "case", ["capture", "cancel", "reject", "master", "storage", "sync_error", "route"]
 )
 def test_wake_calibration(calibration, case):
     subprocess.run([calibration, case], cwd=calibration.parent, check=True, timeout=15)
@@ -231,6 +231,7 @@ struct Rig : WakeFilter {
   ESPAudioStack stack;
   speaker::Speaker output;
   bool available=true;
+  int processed_divisor=-1;
   std::mt19937 rng{17};
   explicit Rig(uint8_t ref=2) {
     configure_calibration(&stack,&output,[this]{return available;},0,1,ref);
@@ -244,7 +245,10 @@ struct Rig : WakeFilter {
       r[i]=int(rng()%4096)-2048;
       a[i]=(3*b[i]-r[i])/5+int(rng()%101)-50;
     }
-    return calibration_frame(*this,a,b,r,count);
+    int16_t processed[512]{};
+    if(processed_divisor>0)
+      for(size_t i=0;i<count;++i) processed[i]=a[i]/processed_divisor;
+    return calibration_frame(*this,a,b,r,count,processed_divisor<0?nullptr:processed);
   }
   void tick(size_t count=256, bool silence=false) {
     now+=16;
@@ -411,6 +415,22 @@ void storage(bool other_key_error) {
   assert(Rig{}.current.sequence==1);
 }
 
+void route() {
+  for(int divisor : {8, 1, 0, -1}) {
+    Rig rig;
+    rig.processed_divisor=divisor;
+    rig.run();
+    assert(!rig.frame());
+    assert(rig.status()=="Calibrated");
+#ifdef USE_ESP_AFE_P4_MONO_NS
+    assert((rig.current.version==WakeProfile::PROCESSED)==(divisor==8));
+#else
+    assert(rig.current.version==VERSION);
+#endif
+    assert(Rig{}.current.version==rig.current.version);
+  }
+}
+
 int main(int argc, char **argv) {
   assert(argc==2);
   std::string_view name=argv[1];
@@ -420,6 +440,7 @@ int main(int argc, char **argv) {
   else if (name=="storage") storage(false);
   else if (name=="sync_error") storage(true);
   else if (name=="master") master();
+  else if (name=="route") route();
   else assert(false);
   assert(!worker);
   for (auto *p:allocations) std::free(p);  // Firmware lifetime profile slots.
