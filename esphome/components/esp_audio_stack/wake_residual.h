@@ -3,6 +3,7 @@
 
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -58,7 +59,11 @@ class WakeResidual {
       heap_caps_free(memory);
       return nullptr;
     }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+    if (leakage) result->set_leakage(leakage);
+#else
     result->leakage_ = leakage;
+#endif
     for (size_t i = 0; i < N; i++) result->window_[i] = std::sin((float(i) + .5f) * (3.14159265358979323846f / N));
     return result;
   }
@@ -92,7 +97,20 @@ class WakeResidual {
 #endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
   void set_leakage(const float *values) {
-    std::memcpy(saved_leakage_, values, sizeof(saved_leakage_));
+    // Bias suppression toward low-frequency playback. Protect the upper
+    // speech band where the monitor microphone also hears the near talker.
+    // Apply the power curve once per installation, never per FFT hop. Keep
+    // the measured profile unchanged so reloads cannot compound the curve.
+    static constexpr auto weights = [] {
+      std::array<float, HOP + 1> table{};
+      for (size_t i = 0; i <= HOP; ++i) {
+        const float hz = float(i) * (16000.f / N);
+        const float ratio = std::clamp(3800.f / (hz + 500.f), .25f, 4.f);
+        table[i] = ratio * ratio;
+      }
+      return table;
+    }();
+    for (size_t i = 0; i <= HOP; ++i) saved_leakage_[i] = values[i] * weights[i];
     leakage_ = saved_leakage_;
   }
 #endif
@@ -148,9 +166,14 @@ class WakeResidual {
   float gain_(size_t bin, float power, float playback) {
     const float echo = playback * leakage_[bin];
     float &avg = smooth_[bin];
-    avg = first_ ? echo : avg + .33f * (echo - avg);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+    constexpr float response = .55f, minimum_gain = .12f;
+#else
+    constexpr float response = .33f, minimum_gain = .15f;
+#endif
+    avg = first_ ? echo : avg + response * (echo - avg);
     const float floor = std::max(16.f, .5f * (echo + avg));
-    return std::max(.15f, power / (power + 4.f * floor));
+    return std::max(minimum_gain, power / (power + 4.f * floor));
   }
   alignas(16) float fft_data_[N], ambient_[N], window_[N], prev_[HOP], tail_[HOP], smooth_[HOP + 1];
   int16_t raw_[N + LAG];

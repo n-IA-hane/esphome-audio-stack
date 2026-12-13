@@ -343,13 +343,14 @@ def test_microphone_binding(tmp_path, variant, error):
         assert ("->set_output_limit(32)" in main) == (variant == "spectrum")
 
 
-@pytest.mark.parametrize("tracking", [False, True])
+@pytest.mark.parametrize("tracking", [False, True, "auto"])
 def test_spectral_fallback_overlap_and_gain(tmp_path, tracking):
     """Independent real DFT with the packed DC/Nyquist layout from dl_fft."""
     (tmp_path / "esphome/core").mkdir(parents=True)
     (tmp_path / "esphome/core/defines.h").write_text(
         "#define USE_ESP_AUDIO_STACK_WAKE_SPECTRUM\n"
         + ("#define USE_ESP_AUDIO_STACK_WAKE_TRACKING\n" if tracking else "")
+        + ("#define USE_ESP_AUDIO_STACK_WAKE_CALIBRATION\n" if tracking == "auto" else "")
     )
     (tmp_path / "esp_heap_caps.h").write_text("""
 #include <cstdlib>
@@ -410,10 +411,33 @@ int main(){
  assert(std::abs(out[0]-12000)<4 && std::abs(out[1]+9000)<4);
  assert(std::abs(out[255])<4);
  s->clear();std::fill_n(profile,129,1.f);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+ s->set_leakage(profile);
+#endif
  std::fill_n(mic,256,10000);
  // render consumes the input in place. Supply a fresh constant block each hop pair.
  for(int i=0;i<3;i++){std::fill_n(s->frame,256,10000.f);assert(s->render(mic,out));}
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+ assert(out[192]>1100 && out[192]<1300);
+ // Same tone power and leakage at 1 and 5 kHz. A new measurement
+ // replaces the old one; repeated installs never attenuate it twice.
+ auto tone=[&](int bin){
+   s->clear();s->set_leakage(profile);
+   for(int j=0;j<256;j++){
+     mic[j]=int16_t(10000*std::sin(2*M_PI*bin*j/256));
+     s->frame[j]=float(mic[j]);
+   }
+   assert(s->render(mic,out));
+   double sum=0;
+   for(int j=128;j<256;++j)sum+=double(out[j])*out[j];
+   return sum;
+ };
+ const auto low=tone(16), high=tone(80);
+ assert(high>low && tone(16)==low && tone(80)==high);
+ assert(profile[16]==1.f && profile[80]==1.f);
+#else
  assert(out[192]>1800 && out[192]<2400);
+#endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TRACKING
  int16_t left[256],right[256],reference[256]{};
  std::fill_n(left,256,2000);std::fill_n(right,256,1000);
@@ -426,6 +450,9 @@ int main(){
  s->clear();assert(s->scale(255)==1.f);
  // With a coherent delayed sinusoid, the previous spectrum predicts the echo.
  std::fill_n(profile,129,0.f);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
+ s->set_leakage(profile);
+#endif
  for(int j=0;j<256;j++)mic[j]=int16_t(12000*std::sin(2*M_PI*16*j/256));
  // The first window is only half full. Check both the initial transient
  // and convergence after 64 hops (0.92^64 leaves under 0.5% initial weight).

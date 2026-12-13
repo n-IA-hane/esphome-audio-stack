@@ -16,19 +16,29 @@ quiet speech harder to hear.
 
 The Waveshare Box V2 FULL package enables this path when you explicitly add
 `wake_filter` to `firmware_features` alongside `voice` and `wake_word`.
-Choose one of these two input layouts.
+Choose the processor input independently of the two wake channels.
 
 | Processor | `mic_mix` | Assist and calls | Wake filter input |
 | --- | --- | --- | --- |
 | `afe` | `passthrough` | Dual AFE with SE/BSS | Two microphone planes and playback reference |
 | `aec` | `average` | Standalone AEC with averaged input | Two microphone planes before averaging and the same reference |
+| `aec` | `passthrough` | Standalone AEC on the first slot in `tdm_mic_slots` | Both microphone planes and playback reference |
 
-Both layouts convert the three physical inputs once. With averaged AEC,
+All three layouts convert the physical inputs once. With averaged AEC,
 Audio Stack reserves both planes at audio setup (2,048 bytes total for
-two 512-sample channels at 16 bits). A 512-sample period delivers two 256-sample
+two 512-sample channels at 16 bits). AEC passthrough shares the first plane
+with the processor and reserves only 1,024 extra bytes. It can help when
+the same sound arrives at the two microphones out of phase. Use separate
+physical slots even if the AEC itself takes only one microphone.
+
+A 512-sample period delivers two 256-sample
 windows to the detector. Both become available together after 32 ms at
 16 kHz. Calibration records the same physical planes before averaging.
-During quiet playback the detector uses the selected processor output.
+When the speaker is quiet, the detector uses the selected processor output.
+The automatic profile weights the measured echo spectrum when loaded. It
+suppresses lower frequencies more strongly to preserve upper speech detail.
+The stored measurements remain unchanged. The Box V2 package caps detector
+gain at 20x during playback and 8x in quiet. The peak limiter still applies.
 Removing `wake_filter` omits the dedicated microphone and calibration code
 and leaves the selected processor and microphone mix in place.
 
