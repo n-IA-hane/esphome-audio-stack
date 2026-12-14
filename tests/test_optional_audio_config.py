@@ -157,3 +157,28 @@ external_components:
     assert deps["espressif/esp-sr"]["version"] == "2.6.2"
     assert deps["espressif/esp-dl"]["version"] == "3.3.13"
     assert deps["espressif/esp_codec_dev"]["version"] == "2.0.0-beta5"
+
+
+@pytest.mark.parametrize("reference", [None, "previous_frame", "ring_buffer"])
+def test_software_reference_codegen(tmp_path, reference):
+    """Omission uses the preceding TX period and only explicit ring mode allocates a queue."""
+    config = (ROOT / "examples/05-stereo-i2s-downmix.yaml").read_text()
+    config = config.replace("github://n-IA-hane/esphome-audio-stack@main", str(ROOT / "esphome/components"))
+    config = config.replace("!secret wifi_ssid", "test-network").replace("!secret wifi_password", "test-password")
+    config = config.replace("  name: stereo-mic-downmix", f"  name: stereo-mic-downmix\n  build_path: {tmp_path}/build")
+    key = "  aec_reference: previous_frame\n"
+    assert config.count(key) == 1
+    config = config.replace(key, "" if reference is None else f"  aec_reference: {reference}\n")
+    path = tmp_path / "device.yaml"
+    path.write_text(config)
+    result = subprocess.run(
+        [sys.executable, "-m", "esphome", "compile", "--only-generate", str(path)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    defines = (tmp_path / "build/src/esphome/core/defines.h").read_text()
+    cpp = (tmp_path / "build/src/main.cpp").read_text()
+    ring = reference == "ring_buffer"
+    assert ("#define USE_ESP_AUDIO_STACK_PREVIOUS_FRAME_REF" in defines) == (not ring)
+    assert ("#define USE_ESP_AUDIO_STACK_RING_REF" in defines) == ring
+    assert ("set_aec_ref_buffer_ms(" in cpp) == ring

@@ -131,7 +131,7 @@ ADC slot. YAML slot numbers remain physical bus positions after DMA packing.
 
 
 - **processor_id** (*Optional*, ID): ID of an `esp_aec` or `esp_afe` processor.
-- **aec_reference** (*Optional*, string): Software playback-reference mode, `ring_buffer` or `previous_frame`. Defaults to `ring_buffer`.
+- **aec_reference** (*Optional*, string): Software playback-reference mode, `ring_buffer` or `previous_frame`. Defaults to `previous_frame`.
 - **aec_reference_buffer_ms** (*Optional*, int): Software reference ring capacity in milliseconds, from `32` to `500`. Defaults to `80`.
 - **use_stereo_aec_reference** (*Optional*, boolean): Use stereo codec DAC feedback as the reference. Defaults to `false`.
 - **reference_channel** (*Optional*, string): Reference channel, `left` or `right`. Defaults to `left`.

@@ -153,7 +153,7 @@ Processor and echo-cancellation reference:
   :doc:`esp_afe </components/esp_afe>` component to attach behind the microphone surface.
 - **aec_reference** (*Optional*, string): Software playback-reference mode used when no hardware
   reference is configured. ``ring_buffer`` (an ADF TYPE2-style reference ring) or ``previous_frame``.
-  Defaults to ``ring_buffer``.
+  Defaults to ``previous_frame``.
 - **aec_reference_buffer_ms** (*Optional*, int): Capacity of the software reference ring in
   milliseconds, ``32`` to ``500``. Defaults to ``80``.
 - **use_stereo_aec_reference** (*Optional*, boolean): Use stereo codec DAC feedback as the reference

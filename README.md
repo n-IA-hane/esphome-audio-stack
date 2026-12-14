@@ -373,11 +373,11 @@ esp_aec:                         # <-- Optional standalone echo canceller.
 Use `output_sample_rate: 16000` if the bus runs faster: the processor works at
 16 kHz. [Complete AEC example](examples/02-esp-audio-stack-aec.yaml).
 
-Without hardware feedback, the reference comes from the software playback
-path. The default `aec_reference: ring_buffer` retains reference samples in a
-bounded queue. `aec_reference_buffer_ms` sets its **capacity**; actual delay
-depends on the queued samples. `previous_frame` uses the preceding playback frame with less
-storage; use it only when cancellation is satisfactory on the real device.
+Without hardware feedback, the default `aec_reference: previous_frame` uses
+the preceding successfully written speaker frame. It compiles out the software
+reference ring. To keep the earlier queued behavior, explicitly select
+`aec_reference: ring_buffer`. Its default capacity is 80 ms. The queue length
+does not guarantee a fixed acoustic delay.
 
 Start with `sr_low_cost` for a device that also listens for a wake word.
 Communication-oriented `voip_*` and `fd_*` modes may reduce residual echo more
@@ -1044,8 +1044,8 @@ Software reference: playback PCM ───────────┬──► I
 Hardware reference: codec feedback or wired ADC slot ──────► AEC/AFE
 ```
 
-Without hardware feedback, `aec_reference: ring_buffer` is the default software
-route; `previous_frame` is the other supported choice. With physical TDM or
+Without hardware feedback, the default is `aec_reference: previous_frame`.
+Use `aec_reference: ring_buffer` to queue playback samples. With physical TDM or
 ES8311 stereo feedback, select the matching hardware route instead. Never
 average the playback reference into the microphones.
 

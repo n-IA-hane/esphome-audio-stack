@@ -558,9 +558,9 @@ CONFIG_SCHEMA = cv.All(
                 CONF_AUDIO_TASK_STACK_IN_PSRAM, default=False
             ): psram.validate_task_stack_in_psram,
             # AEC reference mode for no-codec setups (ignored if stereo/TDM ref is configured):
-            #   ring_buffer: Espressif ADF TYPE2-style software reference, default
-            #   previous_frame: light mode using the previous TX frame, no TYPE2 ring
-            cv.Optional(CONF_AEC_REFERENCE, default="ring_buffer"): cv.one_of(
+            #   ring_buffer: optional Espressif ADF TYPE2-style software reference
+            #   previous_frame: default, using the previous TX frame without a TYPE2 ring
+            cv.Optional(CONF_AEC_REFERENCE, default="previous_frame"): cv.one_of(
                 "previous_frame",
                 "ring_buffer",
                 lower=True,
