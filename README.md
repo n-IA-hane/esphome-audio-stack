@@ -1,5 +1,7 @@
 # ESPHome Audio Stack
 
+![Audio Stack captures voice and speaker echo, applies optional AEC or AFE using the playback reference, and supplies echo-reduced microphone audio to Micro Wake Word, Voice Assistant and VoIP while playback continues.](docs/images/audio-stack-overview-dark.png)
+
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
 Current stable: **[2026.12.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.0)**. See the
@@ -30,8 +32,6 @@ and a hardware playback reference, the optional [wake filter](docs/WAKE_FILTER.m
 uses both channels before averaging and sends one mono signal to Micro
 Wake Word. Assist and calls keep the existing processed microphone. The [calibration guide](docs/WAKE_FILTER.md#calibrate-on-the-device)
 covers the two test sounds, panel controls and Home Assistant buttons.
-
-![Audio Stack captures voice and speaker echo, applies optional AEC or AFE using the playback reference, and supplies echo-reduced microphone audio to Micro Wake Word, Voice Assistant and VoIP while playback continues.](docs/images/audio-stack-overview-dark.png)
 
 AEC reduces echo in **microphone capture while the speaker keeps playing**. Correct reference routing, levels and
 microphone/speaker placement still matter; cancellation and wake-word detection
