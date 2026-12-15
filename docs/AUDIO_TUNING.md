@@ -134,8 +134,9 @@ this driver. Its pre-AFE control adjusts digital ADC scale, not the separate
 analog PGA initialized by the codec driver.
 
 ES7210 controls accept 0..37.5 dB and normalize through the resolved vendor
-mapping. In esp_codec_dev 2.0.0-beta5, requested20 dB becomes18 and20.5 becomes21.
-The ES8311 control exposes0..36 dB in6 dB steps, rounding down. Omitting
+mapping. With `esp_codec_dev` 2.0.0-beta5, requesting 20 dB sets the gain to
+18 dB and requesting 20.5 dB sets it to 21 dB.
+The ES8311 control offers 0 to 36 dB in 6 dB steps, rounding down. Omitting
 `initial_value` preserves the saved setting or codec default. Existing saved
 requests normalize to the same physical gain the driver previously applied.
 Do not copy calibration values from another board or enclosure.

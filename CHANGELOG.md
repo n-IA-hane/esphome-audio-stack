@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Without hardware feedback, the [software echo reference](README.md#j-choose-the-playback-reference-independently-of-microphone-delivery)
+  now uses the last speaker frame written successfully. To retain the previous
+  queue, set `aec_reference: ring_buffer` in `esp_audio_stack`. Physical
+  reference inputs are unchanged.
+
 ## 2026.12.1-dev
 
 Development prerelease since [2026.12.0](#2026120).
