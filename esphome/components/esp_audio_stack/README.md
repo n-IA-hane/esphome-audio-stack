@@ -7,7 +7,7 @@ Word facade, but moves low-level audio ownership to the ESP-IDF and Espressif
 audio libraries: `esp_driver_i2s`, `esp_codec_dev`, `esp_audio_effects`
 and, through optional processors, ESP-SR/GMF AFE.
 
-Development sources require ESPHome 2026.12.0 or newer on ESP32-S3 and
+Audio Stack 2026.12.1 requires ESPHome 2026.12.0 or newer on ESP32-S3 and
 ESP32-P4, including standalone installations. The microphone uses the native
 `AudioCapture` callback and DMA capture-time helper.
 

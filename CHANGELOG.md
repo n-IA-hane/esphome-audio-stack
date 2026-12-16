@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2026.12.1
+
+**Breaking change.** Upgrade the builder to ESPHome **2026.12.0 or newer**
+before updating `esp_audio_stack`, `esp_aec` or `esp_afe`, including standalone
+configurations.
+Stay on Audio Stack `v2026.12.0` if you still build with ESPHome 2026.11.
+
+### Playback and echo cancellation
 
 - Keep the microphone available when a mode change arrives while AFE is
   finishing an audio frame. The worker now waits for the remaining part of
@@ -10,15 +17,6 @@
   now uses the last speaker frame written successfully. To retain the previous
   queue, set `aec_reference: ring_buffer` in `esp_audio_stack`. Physical
   reference inputs are unchanged.
-
-## 2026.12.1-dev
-
-Development prerelease since [2026.12.0](#2026120).
-
-**Breaking change.** Upgrade the builder to ESPHome **2026.12.0 or newer**
-before updating `esp_audio_stack`, `esp_aec` or `esp_afe`, including standalone
-configurations. The development CI configuration targets 2026.12.0b3.
-Stay on Audio Stack `v2026.12.0` if you still build with ESPHome 2026.11.
 
 ### Wake words during playback
 

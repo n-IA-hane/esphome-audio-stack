@@ -4,9 +4,8 @@
 
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
-Current stable: **[2026.12.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.0)**. See the
-[2026.12.0 release notes](CHANGELOG.md#2026120) and
-[upgrade from 2026.11.0](#upgrading-from-2026110-to-2026120).
+**Stable release [2026.12.1](CHANGELOG.md#2026121).** See the
+[upgrade steps](#upgrading-from-2026120-to-2026121).
 
 **Capture the microphone and play the speaker at the same time, even on a
 single shared I2S bus. Feed echo-cancelled microphone audio to Micro Wake Word,
@@ -48,14 +47,14 @@ Word and OTA providers included in ESPHome. This repository supplies the bus,
 codec and optional processing components; it does not override those ESPHome
 providers.
 
-[Previous stable 2026.11.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.11.0)
+[Previous stable 2026.12.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.0)
 | [Changelog](CHANGELOG.md)
 
-**Breaking change in [2026.12.1-dev](CHANGELOG.md#2026121-dev).**
+**Breaking change in [2026.12.1](CHANGELOG.md#2026121).**
 Audio Stack, `esp_aec` and `esp_afe`
 require ESPHome **2026.12.0 or newer**, including standalone installations.
-Upgrade the builder before updating the external components. CI uses ESPHome
-2026.12.0b3. The published Audio Stack 2026.12.0 release keeps its ESPHome
+Upgrade the builder before updating the external components.
+The published Audio Stack 2026.12.0 release keeps its ESPHome
 2026.11.0 minimum.
 
 Use ESP-IDF and an ESP32-S3 or ESP32-P4 with PSRAM. Select the correct PSRAM mode
@@ -141,8 +140,7 @@ validate it with:
 esphome config examples/00-generic-i2s-duplex.yaml
 ```
 
-It uses a local component source. If copying it outside the repository, replace
-that source as instructed in the example. This first example declares audio
+It loads `github://n-IA-hane/esphome-audio-stack@main`. This example declares audio
 endpoints; it has no network, Voice Assistant or player, and does not record or
 play anything by itself. Use a complete device profile for a ready-to-use
 application. Every arrow below is a valid YAML comment, so the example remains
@@ -1094,6 +1092,14 @@ live in [Intercom](https://github.com/n-IA-hane/esphome-intercom/tree/main/yamls
 - [ESP-SR AFE: channel roles and processing](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 - [ESP-SR AEC: microphone and playback reference](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
 
+## Upgrading from 2026.12.0 to 2026.12.1
+
+1. Install ESPHome **2026.12.0 or newer**, refresh the external components and rebuild.
+2. If you use software echo cancellation without hardware feedback, check
+   playback and microphone audio together. The default reference now uses the
+   last successfully written speaker frame. To keep the previous queue, set
+   `aec_reference: ring_buffer` in `esp_audio_stack`. Hardware feedback is unchanged.
+
 ## Upgrading from 2026.11.0 to 2026.12.0
 
 1. **Upgrade the builder to ESPHome 2026.11.0 or newer.** Refresh the Audio Stack
@@ -1176,7 +1182,7 @@ and is exercised on real ES8311, ES7210/ES8311, ESP32-S3 and ESP32-P4 hardware.
 `SOURCE.md` records the initial extraction provenance; later repository commits
 are tracked by this repository's own history.
 
-The development branch selects the following dependencies.
+Audio Stack 2026.12.1 selects the following dependencies.
 
 - Hardware codecs use `esp_codec_dev` `2.0.0-beta5`.
 - Conversion uses `esp_audio_effects` `1.4.6`. ESP32-P4 engineering samples
