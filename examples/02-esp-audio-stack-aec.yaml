@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ES8311 with standalone AEC and a software playback reference.
 # Start with the audio-only example, then add this processor.
 

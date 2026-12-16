@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ES8311 duplex without processing. Adapt pins and PSRAM to your board.
 # I2C configures the codec; I2S RX carries capture and TX carries playback.
 

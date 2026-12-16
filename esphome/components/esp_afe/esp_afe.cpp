@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-audio-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "esp_afe.h"
 #include "../esp_audio_stack/audio_core_audio_utils.h"
 #include "../esp_audio_stack/audio_core_scoped_lock.h"

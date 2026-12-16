@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Generic S3 prototype: shared I2S microphone + amplifier, no codec or DSP.
 # Example wiring only: adapt GPIOs, supply, PSRAM and mic L/R to your board.
 # The bus and speaker run at 48 kHz; Audio Stack converts the mic to 16 kHz.

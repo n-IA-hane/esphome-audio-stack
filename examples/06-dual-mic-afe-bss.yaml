@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Two independent TDM microphones plus playback feedback, delivered to dual-mic AFE.
 # Illustrative ES7210/ES8311 wiring only. Verify your board's pins and slot map.
 esphome:

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Two compatible I2S microphones, no input codec. Illustrative GPIOs only.
 # Share BCLK, WS and SD; select Left on one mic and Right on the other.
 # Confirm the microphones release SD outside their selected slot.

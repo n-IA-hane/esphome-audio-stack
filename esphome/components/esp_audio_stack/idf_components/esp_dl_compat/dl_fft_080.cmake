@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # espressif/dl_fft 0.8.0, esp-dl/tools/dl_fft at 1ab1e264d4270bfad6a45760ea19273dca0cedfc.
 # New releases use their own sources. Remove this adapter once the dependency
 # floor includes the upstream correction.

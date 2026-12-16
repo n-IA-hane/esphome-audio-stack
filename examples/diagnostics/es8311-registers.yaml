@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Optional read-only ES8311 register probe. Include only while investigating.
 # Set es8311_diagnostic_i2c_id to the EXISTING codec bus ID; do not add a bus.
 # Set es8311_diagnostic_address to the 7-bit address found by the I2C scan.

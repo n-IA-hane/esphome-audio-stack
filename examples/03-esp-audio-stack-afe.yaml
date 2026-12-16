@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ES8311 with single-mic AFE: echo cancellation, noise suppression and gain control.
 # This is a configuration example, not a board-specific hardware test.
 # Two separate microphones with AFE/SE-BSS: 06-dual-mic-afe-bss.yaml (TDM)

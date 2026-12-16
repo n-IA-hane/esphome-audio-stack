@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 idf_component_register(SRCS "model.cpp" REQUIRES espressif__esp-sr)
 if(CONFIG_SR_NSN_NSNET2)
   set(model nsnet2)

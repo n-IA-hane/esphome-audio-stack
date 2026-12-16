@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ESP-SR's prebuilt model dispatcher retains NSNet3's writable model weights
 # even when Kconfig selects WebRTC. Do not link neural models in that profile.
 # Explicit neural model selections retain the vendor dispatcher unchanged.

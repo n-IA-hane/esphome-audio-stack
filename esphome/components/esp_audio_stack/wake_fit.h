@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-audio-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #pragma once
 #ifndef WAKE_FIT_TEST
 #include "esphome/core/defines.h"

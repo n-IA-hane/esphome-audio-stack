@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-audio-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Shared one-microphone ES8311 path for the board fragments in this directory.
 # Supply codec_bus and a board-specific clock policy through !include vars.
 esp_aec:
