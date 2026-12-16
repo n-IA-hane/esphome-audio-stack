@@ -131,9 +131,17 @@ bool EspAfe::quiesce_process_(TickType_t ticks_to_wait) {
     TaskHandle_t waiter = xTaskGetCurrentTaskHandle();
     ulTaskNotifyTake(pdTRUE, 0);
     this->process_drain_waiter_.store(waiter, std::memory_order_release);
-    do {
-      if (this->process_busy_.load(std::memory_order_seq_cst)) ulTaskNotifyTake(pdTRUE, ticks_to_wait);
-    } while (ticks_to_wait == portMAX_DELAY && this->process_busy_.load(std::memory_order_seq_cst));
+    // A queued mode or activity change wakes this same task. Only the
+    // processing flag confirms completion. Preserve the original deadline.
+    const TickType_t started = xTaskGetTickCount();
+    TickType_t remaining = ticks_to_wait;
+    while (this->process_busy_.load(std::memory_order_seq_cst)) {
+      const auto notifications = ulTaskNotifyTake(pdTRUE, remaining);
+      if (ticks_to_wait == portMAX_DELAY) continue;
+      const TickType_t elapsed = xTaskGetTickCount() - started;
+      if (notifications == 0 || elapsed >= ticks_to_wait) break;
+      remaining = ticks_to_wait - elapsed;
+    }
     if (this->process_busy_.load(std::memory_order_seq_cst)) {
       ESP_LOGE(TAG, "Drain timeout waiting for process() to quiesce; keeping the live AFE instance");
       drained = false;

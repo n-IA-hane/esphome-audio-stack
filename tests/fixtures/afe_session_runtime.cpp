@@ -70,7 +70,17 @@ void vTaskDelete(void *handle){if(!handle)throw TaskExit{};auto *t=static_cast<H
 thread_local HostTask *current_task=nullptr;
 TaskHandle_t xTaskGetCurrentTaskHandle(){return current_task;}
 void xTaskNotifyGive(TaskHandle_t task){if(!task)return;{std::lock_guard lock(task->mutex);++task->notifications;}task->changed.notify_all();observed.notify_all();}
+// A deterministic notification schedule exercises the actual drain loop,
+// including finite deadlines across a tick wrap, without sleeping in the test.
+thread_local std::function<unsigned(unsigned)> scheduled_wait;
+thread_local TickType_t tick = 0;
+TickType_t xTaskGetTickCount(){
+ if(scheduled_wait)return tick;
+ return std::chrono::duration_cast<std::chrono::milliseconds>(
+   std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 unsigned ulTaskNotifyTake(int clear,unsigned wait){
+ if(scheduled_wait && wait)return scheduled_wait(wait);
  if(!current_task)return 0;
  observed.notify_all();
  std::unique_lock lock(current_task->mutex);auto ready=[&]{return current_task->notifications!=0;};
@@ -243,6 +253,28 @@ struct ESPAudioStack {
 // ADAPTER_METHODS
 int main(int argc,char **argv){
  assert(argc==2);unsigned scenario=std::stoul(argv[1]);auto owner=std::make_unique<EspAfe>();auto &afe=*owner;
+ if(scenario==26 || scenario==27){
+  HostTask task;
+  current_task=&task;
+  afe.process_busy_=true;
+  tick=UINT32_MAX-1;
+  unsigned calls=0;
+  scheduled_wait=[&](unsigned remaining){
+   assert(afe.process_drain_waiter_.load()==&task);
+   assert(calls<3 && remaining==DRAIN_WAIT_TIMEOUT-7*calls);
+   ++calls;
+   tick+=std::min(7U,remaining);
+   if(scenario==26 && calls==2)afe.clear_process_busy_();
+   return 1U; // The same notification slot carries unrelated mode requests.
+  };
+  assert(afe.quiesce_process_(DRAIN_WAIT_TIMEOUT)==(scenario==26));
+  assert(calls==(scenario==26 ? 2 : 3));
+  assert(afe.process_drain_waiter_.load()==nullptr);
+  assert(afe.drain_request_.load()==(scenario==26));
+  afe.clear_process_busy_();
+  scheduled_wait={};current_task=nullptr;
+  return 0;
+ }
  if(scenario>=23&&scenario<=25){
   afe.reconfigure_task_core_=expected_core=-1;afe.reconfigure_task_priority_=expected_priority=3;
   afe.reconfigure_task_stack_size_=expected_stack_bytes=16384;

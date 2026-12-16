@@ -77,6 +77,15 @@ def session_binary(tmp_path_factory):
     return binary
 
 
+@pytest.mark.parametrize("scenario", [26, 27], ids=["unrelated-wake", "deadline-under-wakes"])
+def test_drain_rechecks_ownership_within_original_timeout(session_binary, scenario):
+    result = subprocess.run(
+        [str(session_binary), str(scenario)], capture_output=True, text=True, timeout=15,
+        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("scenario", range(10), ids=[
     "old-fetch-after-reacquisition", "cancel-during-retirement", "persistent-consumer",
     "failed-rebuild-explicit-retry", "mode-request-during-process-drain",

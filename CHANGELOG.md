@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep the microphone available when a mode change arrives while AFE is
+  finishing an audio frame. The worker now waits for the remaining part of
+  its original timeout after an unrelated wake-up.
+
 - Without hardware feedback, the [software echo reference](README.md#j-choose-the-playback-reference-independently-of-microphone-delivery)
   now uses the last speaker frame written successfully. To retain the previous
   queue, set `aec_reference: ring_buffer` in `esp_audio_stack`. Physical
@@ -18,7 +22,7 @@ Stay on Audio Stack `v2026.12.0` if you still build with ESPHome 2026.11.
 
 ### Wake words during playback
 
-- Add an experimental [wake filter](docs/WAKE_FILTER.md) for ESP32-S3 with
+- Add an experimental [wake filter](docs/WAKE_FILTER.md) for ESP32-S3 and ESP32-P4 with
   two independent TDM microphones, PSRAM and a hardware playback reference.
   It is off by default. Existing configurations need no microphone changes.
 - Keep calls and Assist on their existing processed microphone. With standalone
