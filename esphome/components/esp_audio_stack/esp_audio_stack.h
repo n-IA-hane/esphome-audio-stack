@@ -945,7 +945,8 @@ class ESPAudioStack final : public Component {
   std::atomic<uint32_t> lifecycle_events_{0};
   uint32_t handled_lifecycle_events_{0};
   std::atomic<bool> hardware_volume_dirty_{true};
-  std::atomic<bool> hardware_volume_curve_dirty_{true};
+  // Keep the codec's native curve until master_volume_min_db is explicitly set.
+  std::atomic<bool> hardware_volume_curve_dirty_{false};
   LazyCallbackManager<void()> lifecycle_callback_;
   // Cached presence flag read by audio_task_ on the hot path; kept in sync
   // with mic_consumers_ (below) under mic_consumers_mutex_ on register/unregister.

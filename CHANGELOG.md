@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.2-dev
+
+- Preserve the hardware codec's own volume curve at startup when
+  `master_volume_min_db` is omitted. Explicit volume curves still apply.
+  This changes some low volume steps on the ES8311 and leaves the maximum
+  level unchanged.
+
 ## 2026.12.1
 
 **Breaking change.** Upgrade the builder to ESPHome **2026.12.0 or newer**

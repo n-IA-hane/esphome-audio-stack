@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
         "afe",
         "raw",
         "default",
+        "output-calibrated",
         "dual-rejected",
         "codec-rejected",
         "reference-disabled-rejected",
@@ -57,6 +58,9 @@ def test_optional_feature_composition(tmp_path, variant):
         config = config.replace("  mic_mix: average\n", "").replace(
             ", esp_audio_capture", ""
         )
+    if variant == "output-calibrated":
+        config = config.replace("  id: audio_bus\n", "  id: audio_bus\n  master_volume_min_db: -49\n")
+        config = config.replace("      type: es8311\n", "      type: es8311\n      pa_gain: 7.6\n")
     if variant == "codec-rejected":
         config = config.replace("      ref_channel: 2\n", "")
     if variant == "reference-disabled-rejected":
@@ -85,6 +89,14 @@ def test_optional_feature_composition(tmp_path, variant):
         assert expected in result.stdout + result.stderr, result.stdout + result.stderr
     else:
         assert result.returncode == 0, result.stdout + result.stderr
+        if variant in ("default", "output-calibrated"):
+            cpp = (tmp_path / "build/src/main.cpp").read_text()
+            calibrated = variant == "output-calibrated"
+            gain = "7.6f" if calibrated else "0.0f"
+            assert f"audio_bus->configure_es8311_codec(0x18, true, true, {gain})" in cpp
+            assert ("audio_bus->set_master_volume_min_db(" in cpp) == calibrated
+            if calibrated:
+                assert "audio_bus->set_master_volume_min_db(-49.0f)" in cpp
         manifest = yaml.safe_load((tmp_path / "build/src/idf_component.yml").read_text())
         deps = manifest["dependencies"]
         assert deps["espressif/esp_audio_effects"]["version"] == "1.4.6"

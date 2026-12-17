@@ -156,33 +156,55 @@ def test_software_reference_is_taken_after_tx_volume_and_before_processor_dispat
     assert reference < dispatch.index("this->run_processor_(ctx)", reference)
 
 
-def test_volume_only_updates_do_not_reallocate_codec_curve(tmp_path):
+def test_codec_curve_is_opt_in_and_volume_updates_do_not_reallocate_it(tmp_path):
     source = (ROOT / 'esp_audio_stack.cpp').read_text()
+    header = (ROOT / 'esp_audio_stack.h').read_text()
+    # Startup must use the real dirty flags, including when YAML omits the floor.
+    fields = "\n".join(
+        line for line in header.splitlines()
+        if re.search(r"std::atomic<\w+> (hardware_volume_(curve_)?dirty_|master_volume_(min_db|linear|public)_)\{", line)
+    )
+    setters = "\n".join(method(source, signature) for signature in (
+        "void ESPAudioStack::set_master_volume_min_db(",
+        "void ESPAudioStack::apply_pending_hardware_volume_(",
+    ))
     code = r'''
 #include <cassert>
 #include <atomic>
+#include <cmath>
 #define USE_ESP_AUDIO_STACK_HARDWARE_CODEC
+constexpr float SOFTWARE_VOLUME_MIN_DB = -49.0f;
+''' + method(source, 'float sanitize_volume_min_db(') + r'''
 struct Codec {
  unsigned curves=0,volumes=0;bool fail=false;float applied=0;
  void set_output_volume_curve(float value){++curves;if(!fail)applied=value;}
  void set_output_volume(float){++volumes;}
 };
 struct ESPAudioStack {
- std::atomic<bool> hardware_volume_dirty_{true},hardware_volume_curve_dirty_{true};
- std::atomic<float> master_volume_min_db_{-49},master_volume_public_{.5};
+''' + fields + r'''
  Codec codec_backend_;
+ void set_master_volume(float value){assert(value==master_volume_linear_.load());}
+ void set_master_volume_min_db(float);
  void apply_pending_hardware_volume_();
 };
-''' + method(source, 'void ESPAudioStack::apply_pending_hardware_volume_(') + r'''
+''' + setters + r'''
 int main(){
- ESPAudioStack s;s.apply_pending_hardware_volume_();assert(s.codec_backend_.curves==1);
+ ESPAudioStack s;
+ s.apply_pending_hardware_volume_();
+ assert(s.codec_backend_.curves==0 && s.codec_backend_.volumes==1);
+ s.hardware_volume_dirty_=true;s.apply_pending_hardware_volume_();
+ assert(s.codec_backend_.curves==0 && s.codec_backend_.volumes==2);
+ // Explicitly selecting the software floor must still install a hardware curve.
+ s.set_master_volume_min_db(-49);
+ assert(s.codec_backend_.curves==0);
+ s.apply_pending_hardware_volume_();
+ assert(s.codec_backend_.curves==1 && s.codec_backend_.applied==-49);
  for(unsigned i=0;i<100;++i){s.hardware_volume_dirty_=true;s.apply_pending_hardware_volume_();}
- assert(s.codec_backend_.curves==1 && s.codec_backend_.volumes==101);
+ assert(s.codec_backend_.curves==1 && s.codec_backend_.volumes==103);
  // A failed configuration must not prevent an explicit retry of the same value.
- s.master_volume_min_db_=-30;s.codec_backend_.fail=true;
- s.hardware_volume_curve_dirty_=true;s.hardware_volume_dirty_=true;s.apply_pending_hardware_volume_();
+ s.codec_backend_.fail=true;s.set_master_volume_min_db(-30);s.apply_pending_hardware_volume_();
  assert(s.codec_backend_.applied==-49);
- s.codec_backend_.fail=false;s.hardware_volume_curve_dirty_=true;s.hardware_volume_dirty_=true;
+ s.codec_backend_.fail=false;s.set_master_volume_min_db(-30);
  s.apply_pending_hardware_volume_();assert(s.codec_backend_.applied==-30 && s.codec_backend_.curves==3);
 }
 '''
@@ -190,7 +212,8 @@ int main(){
     exe = tmp_path / 'curve'
     cpp.write_text(code)
     subprocess.run(['g++', '-std=c++17', str(cpp), '-o', str(exe)], check=True, capture_output=True, text=True)
-    subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+    result = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_reference_diagnostics_report_the_allocated_ring_capacity(tmp_path):

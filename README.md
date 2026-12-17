@@ -642,10 +642,15 @@ change gain or reset AFE. The normal controls require no diagnostic logging.
    If the microphone ADC clips, reduce its hardware gain. Lowering software
    gain after capture cannot recover those samples. Keep the reference's own
    channel/gain configuration appropriate for its physical tap.
-2. For an ES8311 and an external amplifier, set `codec.output.pa_gain` from
-   the circuit's gain in dB. It defaults to 0 and is passed to Espressif's
-   hardware calibration, not added as a software boost. Do not copy another
-   board's value. Correcting it can change loudness at the same volume percentage.
+2. If all sources sound quiet, check the media player and **Master Volume**
+   separately. The player can be at 100% while the saved Master still
+   attenuates the DAC. For an ES8311 with an external amplifier, set `codec.output.pa_gain` from
+   the circuit's gain in dB. It defaults to 0. Raising this value tells the
+   codec to reduce its output to compensate for the amplifier. For example,
+   a change from 0 to 7.6 dB reduced the ES8311 register setting by 7.5 dB
+   at full Master in a driver test. Use your board's actual gain.
+   Compare the same clip at a comfortable level and collect
+   [ES8311 register readings](examples/diagnostics) during playback.
 3. Compare the caller's recorded return with AEC off and on, using the same
    playback, volume and microphone gain. Check actual PCM as well as packet
    continuity. Account for any configured in-call music ducking.
