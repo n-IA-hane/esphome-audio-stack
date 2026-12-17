@@ -10,6 +10,19 @@ For example, in "Alexa, turn on the light", the detector listens for
 from your usual processed microphone. A SIP call also uses that microphone.
 Changing the wake filter's gain affects neither the call nor the speaker.
 
+## Barge-in at high volume
+
+On some devices, **barge-in becomes much less reliable when both Master Volume
+and the media player volume are at 100%**. The speaker can mask your voice at
+the microphones even with echo cancellation and a calibrated filter. A podcast
+with several people talking can be harder to interrupt than music.
+
+Keep the media player at your usual listening level. Lower **Master Volume**
+one step, for example from 100% to 95%, and repeat the same passage from the
+same distance. Try a few wake words, then let the passage play without speaking
+to check for false starts. Repeat with a different passage before choosing a
+setting. Changing the listening volume alone keeps your calibration valid.
+
 ## How the two paths work
 
 Both microphones hear your voice and the device's speaker. Each hears the
@@ -152,7 +165,7 @@ filter runs inside the audio processing loop without a service call.
 | **Saved profile** or **Built-in profile** | A stored or bundled profile loaded. The current hardware gains must still match. |
 | **Cancelled** | The last attempt stopped. An earlier valid profile remains available. |
 | **Audio busy or muted** or **Audio interrupted** | Check mute, wake detection and active audio sessions, then try again. |
-| **Clipping** | Lower the playback level or input gain and repeat both measurements. |
+| **Clipping** | A microphone or the playback reference reached its limit. If this happens during the first measurement, the second sound is skipped. Lower **Master Volume** and start again. |
 | **Insufficient PSRAM** | The device could not reserve a contiguous workspace. Check the largest free PSRAM block. |
 
 The device writes coefficients, gain, slot layout and integrity metadata to

@@ -173,11 +173,11 @@ post-AGC support is optional here; it does not repair upstream clipping or
 change AEC retroactively. Preserve the recognition model's frontend and assess
 speech, residual playback, latency and resource cost before enabling it.
 
-A volume-dependent wake-word limit does not alone prove an AFE software defect.
-Check ADC/reference/mixer saturation and speaker or amplifier distortion.
-Feedback represents its actual tap point and may exclude distortion generated
-later by the amplifier. Record a qualified operating range per board when no
-further correction is demonstrated; never silently clamp the user's Master.
+If [barge-in drops off at high volume](WAKE_FILTER.md#barge-in-at-high-volume),
+compare the same passage one step lower on **Master Volume**. Check both
+microphones, the playback reference and the mixer for clipping. If the
+reference comes from the DAC, distortion introduced later by the amplifier
+or speaker can still reach the microphones.
 
 For wake words during playback, start with [on-device calibration](WAKE_FILTER.md#calibrate-on-the-device).
 It reads both TDM microphones before the AEC mix. This works even when

@@ -32,9 +32,10 @@ uses both channels before averaging and sends one mono signal to Micro
 Wake Word. Assist and calls keep the existing processed microphone. The [calibration guide](docs/WAKE_FILTER.md#calibrate-on-the-device)
 covers the two test sounds, panel controls and Home Assistant buttons.
 
-AEC reduces echo in **microphone capture while the speaker keeps playing**. Correct reference routing, levels and
-microphone/speaker placement still matter; cancellation and wake-word detection
-must be checked on the finished device.
+**Barge-in at high volume.** On some devices, saying the wake word to interrupt
+a reply becomes much less reliable when both Master Volume and the media player
+are at 100%. If the device misses you over loud speech or music, try
+[lowering Master Volume one step](docs/WAKE_FILTER.md#barge-in-at-high-volume).
 
 The standard ESPHome microphone delivers the processed signal directly to its
 consumers. Audio Stack works with ESPHome's
@@ -597,7 +598,7 @@ that plays TTS once has not yet demonstrated stable full-duplex operation.
 | Quiet microphone | Codec ADC gain, then software mic gain; compare at the same distance and level |
 | Distorted loud speech | Lower gain before the stage that clips; post-processing cannot reconstruct lost samples |
 | Clicks or gaps | Capture/processing/playback timing, queue pressure and largest free internal block |
-| Wake word unreliable during playback | Reference correctness and AEC mode, then measured recognition on the enclosure |
+| Wake word unreliable during playback | [Compare playback levels](docs/WAKE_FILTER.md#barge-in-at-high-volume), then check the playback reference and AEC mode. |
 
 Codec microphone gain acts before ESP audio processing. `input_gain` scales
 mic input before the processor; the software `mic_gain` control scales its
