@@ -23,6 +23,30 @@ same distance. Try a few wake words, then let the passage play without speaking
 to check for false starts. Repeat with a different passage before choosing a
 setting. Changing the listening volume alone keeps your calibration valid.
 
+### Interrupt a loud podcast on a small speaker
+
+If music is easy to interrupt but a talk show keeps drowning you out,
+try a separate playback preset for speech. On a Waveshare S3 1.85C Box V2,
+reducing bass in the podcast helped the device hear the wake word. This
+can make voices sound thinner. Keep your usual settings for music.
+
+1. In Music Assistant, open the individual player's
+   [DSP settings](https://www.music-assistant.io/dsp/). Save any existing
+   settings you want to keep.
+2. Create a speech preset with a **High Pass** filter at **400 Hz** and
+   a slope of **12 dB per octave**. Leave input and output gain at **0 dB**.
+   This is a starting point for the Box V2.
+3. Apply the preset, enable DSP and restart playback. Repeat a familiar
+   passage at the same volume, then try another passage. Listen for changes
+   in voice quality as well as missed wake words.
+4. If voices sound too thin, try a lower cutoff. Restore your original
+   preset or turn DSP off to go back to your usual sound.
+
+This changes the sound and can reduce its overall level. It applies to
+Music Assistant playback on that player. Direct Assist replies and SIP
+calls bypass this setting. The device keeps its microphone calibration,
+wake word sensitivity and firmware.
+
 ## How the two paths work
 
 Both microphones hear your voice and the device's speaker. Each hears the

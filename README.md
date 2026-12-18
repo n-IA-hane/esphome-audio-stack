@@ -42,6 +42,9 @@ AFE outputs. The standard installation keeps ESPHome's detector.
 a reply becomes much less reliable when both Master Volume and the media player
 are at 100%. If the device misses you over loud speech or music, try
 [lowering Master Volume one step](docs/WAKE_FILTER.md#barge-in-at-high-volume).
+For spoken radio or podcasts, try a separate
+[Music Assistant speech preset](docs/WAKE_FILTER.md#interrupt-a-loud-podcast-on-a-small-speaker)
+without rebuilding your firmware.
 
 The standard ESPHome microphone delivers the processed signal directly to its
 consumers. Audio Stack works with ESPHome's
