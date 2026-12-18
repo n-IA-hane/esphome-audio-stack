@@ -34,6 +34,10 @@ bool StreamingModel::load_model_() {
     ESP_LOGE(TAG, "Streaming model has no data to load");
     return false;
   }
+  if (this->sliding_window_size_ == 0) {
+    ESP_LOGE(TAG, "Streaming model requires a non-empty probability window");
+    return false;
+  }
 
   RAMAllocator<uint8_t> arena_allocator;
 
@@ -44,7 +48,7 @@ bool StreamingModel::load_model_() {
       return false;
     }
     this->ma_ = tflite::MicroAllocator::Create(this->var_arena_, STREAMING_MODEL_VARIABLE_ARENA_SIZE);
-    this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, 20);
+    this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, STREAMING_MODEL_MAX_VARIABLES);
   }
 
   const tflite::Model *model = tflite::GetModel(this->model_start_);
@@ -110,10 +114,11 @@ bool StreamingModel::load_model_() {
     }
 
     // Verify input tensor matches expected values
-    // Dimension 3 will represent the first layer stride, so skip it may vary
+    // The middle dimension is the model's first-layer stride.
     TfLiteTensor *input = this->interpreter_->input(0);
-    if ((input->dims->size != 3) || (input->dims->data[0] != 1) ||
-        (input->dims->data[2] != PREPROCESSOR_FEATURE_SIZE)) {
+    if (input == nullptr || input->dims == nullptr || input->dims->size != 3 || input->dims->data[0] != 1 ||
+        input->dims->data[1] <= 0 || input->dims->data[2] != PREPROCESSOR_FEATURE_SIZE ||
+        static_cast<size_t>(input->dims->data[1]) > SIZE_MAX / PREPROCESSOR_FEATURE_SIZE) {
       ESP_LOGE(TAG, "Streaming model tensor input dimensions has improper dimensions.");
       return false;
     }
@@ -125,13 +130,24 @@ bool StreamingModel::load_model_() {
 
     // Verify output tensor matches expected values
     TfLiteTensor *output = this->interpreter_->output(0);
-    if ((output->dims->size != 2) || (output->dims->data[0] != 1) || (output->dims->data[1] != 1)) {
+    if (output == nullptr || output->dims == nullptr || output->dims->size != 2 || output->dims->data[0] != 1 ||
+        output->dims->data[1] != 1) {
       ESP_LOGE(TAG, "Streaming model tensor output dimension is not 1x1.");
       return false;
     }
 
-    if (output->type != kTfLiteUInt8) {
-      ESP_LOGE(TAG, "Streaming model tensor output is not uint8.");
+    bool probability_output = output->type == kTfLiteUInt8;
+#ifdef USE_MWW_MULTICHANNEL
+    if (input->bytes != static_cast<size_t>(input->dims->data[1]) * PREPROCESSOR_FEATURE_SIZE || output->bytes != 1) {
+      ESP_LOGE(TAG, "Streaming model input or output size does not match its shape");
+      return false;
+    }
+    // TFLite logistic int8 uses the same 1/256 scale as the normal uint8 output, with a shifted zero point.
+    probability_output |= output->type == kTfLiteInt8 && output->params.zero_point == INT8_MIN &&
+                          output->params.scale == 1.0f / 256;
+#endif
+    if (!probability_output) {
+      ESP_LOGE(TAG, "Expected an 8-bit quantized probability output.");
       return false;
     }
   }
@@ -165,16 +181,22 @@ size_t StreamingModel::probe_arena_size_() {
       probe_interpreter.reset();
       arena_allocator.deallocate(probe_arena, attempt_size);
       this->ma_ = tflite::MicroAllocator::Create(this->var_arena_, STREAMING_MODEL_VARIABLE_ARENA_SIZE);
-      this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, 20);
+      this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, STREAMING_MODEL_MAX_VARIABLES);
       continue;
     }
 
     // Try to shrink the arena. Start with arena_used_bytes() + 16 (rounded to 16-byte alignment).
     // If that works, use it. Otherwise, try midpoints between that and the full size until one succeeds.
     size_t lower = (probe_interpreter->arena_used_bytes() + 16 + 15) & ~15;
+#ifdef USE_MWW_MULTICHANNEL
+    // arena_used_bytes() excludes temporary tensors used by Prepare. In esp-tflite-micro 1.4.1
+    // a tiny MEAN graph can dereference a failed temporary allocation when probed below 2 KiB.
+    // Only shrink a successful allocation down to this floor, never grow a smaller working one.
+    lower = std::max<size_t>(lower, 2048);
+#endif
     probe_interpreter.reset();
     this->ma_ = tflite::MicroAllocator::Create(this->var_arena_, STREAMING_MODEL_VARIABLE_ARENA_SIZE);
-    this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, 20);
+    this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, STREAMING_MODEL_MAX_VARIABLES);
 
     size_t upper = attempt_size;
 
@@ -186,7 +208,7 @@ size_t StreamingModel::probe_arena_size_() {
 
       test_interpreter.reset();
       this->ma_ = tflite::MicroAllocator::Create(this->var_arena_, STREAMING_MODEL_VARIABLE_ARENA_SIZE);
-      this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, 20);
+      this->mrv_ = tflite::MicroResourceVariables::Create(this->ma_, STREAMING_MODEL_MAX_VARIABLES);
 
       if (ok) {
         // Found a working size smaller than the full arena
@@ -206,7 +228,15 @@ size_t StreamingModel::probe_arena_size_() {
 }
 
 void StreamingModel::unload_model() {
+#ifdef USE_MWW_MULTICHANNEL
+  this->bank_.reset();
+  this->requested_channels_ = 0;
+  this->invoked_ = false;
+#endif
   this->interpreter_.reset();
+  this->mrv_ = nullptr;
+  this->ma_ = nullptr;
+  this->last_n_index_ = 0;
   this->current_stride_step_ = 0;
   this->unprocessed_probability_status_ = false;
 #ifdef USE_MICRO_WAKE_WORD_INTERNAL_RAM
@@ -228,7 +258,7 @@ void StreamingModel::unload_model() {
   this->loaded_ = false;
 }
 
-bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCESSOR_FEATURE_SIZE]) {
+bool StreamingModel::prepare_model_() {
   if (this->model_start_ == nullptr) {
     // No usable model data, and that cannot change for this object. Skip the model instead of reporting a
     // failure, because a false return here stops the inference task for every other model too.
@@ -239,6 +269,7 @@ bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCES
   if (this->enabled_ && !this->loaded_) {
     // Model is enabled but isn't loaded
     if (!this->load_model_()) {
+      this->unload_model();
       return false;
     }
   }
@@ -246,42 +277,54 @@ bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCES
   if (!this->enabled_ && this->loaded_) {
     // Model is disabled but still loaded
     this->unload_model();
-    return true;
-  }
-
-  if (this->loaded_) {
-    TfLiteTensor *input = this->interpreter_->input(0);
-
-    uint8_t stride = this->interpreter_->input(0)->dims->data[1];
-    this->current_stride_step_ = this->current_stride_step_ % stride;
-
-    std::memmove(
-        (int8_t *) (tflite::GetTensorData<int8_t>(input)) + PREPROCESSOR_FEATURE_SIZE * this->current_stride_step_,
-        features, PREPROCESSOR_FEATURE_SIZE);
-    ++this->current_stride_step_;
-
-    if (this->current_stride_step_ >= stride) {
-      TfLiteStatus invoke_status = this->interpreter_->Invoke();
-      if (invoke_status != kTfLiteOk) {
-        ESP_LOGW(TAG, "Streaming interpreter invoke failed");
-        return false;
-      }
-
-      TfLiteTensor *output = this->interpreter_->output(0);
-
-      ++this->last_n_index_;
-      if (this->last_n_index_ == this->sliding_window_size_)
-        this->last_n_index_ = 0;
-      this->recent_streaming_probabilities_[this->last_n_index_] = output->data.uint8[0];  // probability;
-      this->unprocessed_probability_status_ = true;
-    }
-    if (this->recent_streaming_probabilities_[this->last_n_index_] < this->probability_cutoff_) {
-      // Only increment ignore windows if less than the probability cutoff; this forces the model to "cool-off" from a
-      // previous detection and calling ``reset_probabilities`` so it avoids duplicate detections
-      this->ignore_windows_ = std::min(this->ignore_windows_ + 1, 0);
-    }
   }
   return true;
+}
+
+bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCESSOR_FEATURE_SIZE]) {
+  if (!this->prepare_model_())
+    return false;
+#ifdef USE_MWW_MULTICHANNEL
+  if (this->bank_)
+    this->bank_->shared = true;
+#endif
+  return !this->loaded_ || this->process_slice_(features);
+}
+
+bool StreamingModel::process_slice_(const int8_t *features) {
+  TfLiteTensor *input = this->interpreter_->input(0);
+  const size_t stride = input->dims->data[1];
+  this->current_stride_step_ %= stride;
+  std::memmove(tflite::GetTensorData<int8_t>(input) + PREPROCESSOR_FEATURE_SIZE * this->current_stride_step_,
+               features, PREPROCESSOR_FEATURE_SIZE);
+
+  if (++this->current_stride_step_ == stride) {
+    if (this->interpreter_->Invoke() != kTfLiteOk) {
+      ESP_LOGW(TAG, "Streaming interpreter invoke failed");
+      return false;
+    }
+
+    TfLiteTensor *output = this->interpreter_->output(0);
+    if (++this->last_n_index_ == this->sliding_window_size_)
+      this->last_n_index_ = 0;
+#ifdef USE_MWW_MULTICHANNEL
+    this->invoked_ = true;
+    const uint8_t probability =
+        output->type == kTfLiteUInt8 ? output->data.uint8[0] : static_cast<uint8_t>(output->data.int8[0] - INT8_MIN);
+#else
+    const uint8_t probability = output->data.uint8[0];
+#endif
+    this->recent_streaming_probabilities_[this->last_n_index_] = probability;
+    this->unprocessed_probability_status_ = true;
+  }
+  this->advance_cooldown_(this->recent_streaming_probabilities_[this->last_n_index_], this->ignore_windows_);
+  return true;
+}
+
+void StreamingModel::advance_cooldown_(uint8_t probability, int16_t &remaining) const {
+  // Cooldown advances once per feature slice, including partial strides, only below the current cutoff.
+  if (probability < this->probability_cutoff_ && remaining < 0)
+    ++remaining;
 }
 
 void StreamingModel::reset_probabilities() {
@@ -374,7 +417,7 @@ void WakeWordModel::disable() {
 }
 
 DetectionEvent WakeWordModel::determine_detected() {
-  DetectionEvent detection_event;
+  DetectionEvent detection_event{};
   detection_event.wake_word = &this->wake_word_;
   detection_event.id = &this->id_;
   detection_event.max_probability = 0;
@@ -414,7 +457,7 @@ VADModel::VADModel(const uint8_t *model_start, size_t model_size, uint8_t defaul
 }
 
 DetectionEvent VADModel::determine_detected() {
-  DetectionEvent detection_event;
+  DetectionEvent detection_event{};
   detection_event.max_probability = 0;
   detection_event.average_probability = 0;
 

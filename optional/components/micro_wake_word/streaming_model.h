@@ -16,7 +16,9 @@
 namespace esphome::micro_wake_word {
 
 static const uint8_t MIN_SLICES_BEFORE_DETECTION = 100;
-static const uint32_t STREAMING_MODEL_VARIABLE_ARENA_SIZE = 1024;
+// This arena holds pointer-sized resource metadata. Keep the upstream 1024 bytes on 32-bit targets.
+static constexpr size_t STREAMING_MODEL_VARIABLE_ARENA_SIZE = 256 * sizeof(void *);
+static constexpr int STREAMING_MODEL_MAX_VARIABLES = 20;
 
 struct DetectionEvent {
   std::string *wake_word;
@@ -28,6 +30,9 @@ struct DetectionEvent {
   uint8_t average_probability;
   uint8_t probability_cutoff{0};
   bool blocked_by_vad = false;
+#ifdef USE_MWW_MULTICHANNEL
+  uint8_t channel{0};  // Index in the detector's selected input channels, after microphone conversion.
+#endif
 };
 
 class StreamingModel {
@@ -44,6 +49,19 @@ class StreamingModel {
   //  - If the model is disabled but loaded, it will unload it
   // Returns true if successful or false if there is an error
   bool perform_streaming_inference(const int8_t features[PREPROCESSOR_FEATURE_SIZE]);
+
+#ifdef USE_MWW_MULTICHANNEL
+  /// Input is one contiguous feature slice per channel. A shared input needs only the primary slice.
+  /// Each completed prediction sets was_new on its channel, including predictions during warmup.
+  bool perform_streaming_inference_multi(const int8_t *features, uint8_t channels, bool *was_new,
+                                         DetectionEvent *events, bool shared = false);
+  /// Start the normal wake word cooldown on all channels without interrupting the audio stream.
+  void reset_all_probabilities();
+  /// Discard a partial stride and all model history after a discontinuity in the input.
+  void reset_multichannel();
+  uint8_t multichannel_count() const { return this->loaded_ ? (this->bank_ ? this->requested_channels_ : 1) : 0; }
+  uint8_t last_probability(uint8_t channel) const;
+#endif
 
   /// @brief Sets all recent_streaming_probabilities to 0 and resets the ignore window count
   void reset_probabilities();
@@ -74,6 +92,9 @@ class StreamingModel {
   /// @brief Allocates tensor and variable arenas and sets up the model interpreter
   /// @return True if successful, false otherwise
   bool load_model_();
+  bool prepare_model_();
+  bool process_slice_(const int8_t *features);
+  void advance_cooldown_(uint8_t probability, int16_t &remaining) const;
   /// @brief Probes the actual required tensor arena size by trial allocation.
   /// Tries the manifest size first, then 2x if that fails.
   /// @return The required arena size rounded up to 16-byte alignment, or 0 on failure.
@@ -87,7 +108,7 @@ class StreamingModel {
   bool enabled_{true};
   bool tensor_arena_size_probed_{false};
   bool unprocessed_probability_status_{false};
-  uint8_t current_stride_step_{0};
+  size_t current_stride_step_{0};
   int16_t ignore_windows_{-MIN_SLICES_BEFORE_DETECTION};
 
   uint8_t default_probability_cutoff_;
@@ -108,6 +129,45 @@ class StreamingModel {
   std::unique_ptr<tflite::MicroInterpreter> interpreter_;
   tflite::MicroResourceVariables *mrv_{nullptr};
   tflite::MicroAllocator *ma_{nullptr};
+
+#ifdef USE_MWW_MULTICHANNEL
+  static constexpr uint8_t MAX_CHANNELS = 3;
+  struct StreamingBank {
+    // Indexed by TFLM resource id. Tensor indices are local to the current subgraph.
+    struct Slot {
+      int32_t handle{-1};
+      const tflite::Tensor *value{nullptr};
+      const uint8_t *initial{nullptr};
+      size_t offset{0};
+      size_t bytes{0};
+      bool read{false};
+      bool assigned{false};
+    } slots[STREAMING_MODEL_MAX_VARIABLES];
+    struct Channel {
+      uint8_t *history;
+      uint8_t *probabilities;
+      int8_t *partial;
+      int16_t ignore;
+    } channels[MAX_CHANNELS];
+    RAMUniquePtr<uint8_t[]> storage;
+    size_t variables{0};
+    size_t history_size{0};
+    bool shared{true};
+
+    bool inspect(const tflite::Model &model, tflite::MicroResourceVariables &resources);
+    bool allocate(uint8_t count, size_t stride, size_t window);
+    bool initialize(tflite::MicroResourceVariables &resources);
+    bool save(tflite::MicroResourceVariables &resources, uint8_t channel) const;
+    bool restore(tflite::MicroResourceVariables &resources, uint8_t channel) const;
+  };
+  void prepare_bank_(uint8_t channels);
+  void fallback_to_primary_(const char *reason);
+  bool clone_primary_();
+  RAMUniquePtr<StreamingBank> bank_;
+  uint8_t requested_channels_{0};
+  bool invoked_{false};
+  bool warned_fallback_{false};
+#endif
 };
 
 class WakeWordModel final : public StreamingModel {
