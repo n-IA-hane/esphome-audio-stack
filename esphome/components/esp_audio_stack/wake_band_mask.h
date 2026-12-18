@@ -36,7 +36,10 @@ class WakeBandMask {
     }
   }
 
-  void configure(uint32_t checksum, float floor, const Kernel::Weights &weights) {
+  void configure(uint32_t checksum, float floor, const Kernel::Weights &weights,
+                 float low = 0.f, float full = 0.f) {
+    low_power_ = low * low;
+    full_power_ = full * full;
     checksum_ = checksum;
     floor_ = floor;
     weights_ = weights;
@@ -69,11 +72,28 @@ class WakeBandMask {
     if (first || cold_) {
       std::memset(delay, 0, sizeof(delay));
       phase_ = 0;
-      cold_ = true;
+      power_ = 0.f;
+      cold_ = false;
+      prime_ = true;
+    }
+    // Measure the actual reference at the calibrated gain. This one-second
+    // envelope is independent of the media player's volume curve.
+    float amount = 1.f;
+    if (full_power_ > low_power_) {
+      float sum = 0.f;
+      for (int i = 0; i < HOP; ++i) sum += float(reference[i]) * reference[i];
+      power_ += (sum * (1.f / HOP) - power_) * (1.f / 128.f);
+      amount = std::clamp((power_ - low_power_) / (full_power_ - low_power_), 0.f, 1.f);
     }
     std::memcpy(delay + HOP + LAG, reference, HOP * sizeof(int16_t));
-    for (int i = 0; i < N; ++i) spectrum[i] = delay[i] * window[i];
+    if (amount > 0.f)
+      for (int i = 0; i < N; ++i) spectrum[i] = delay[i] * window[i];
     std::memmove(delay, delay + HOP, (HOP + LAG) * sizeof(int16_t));
+    if (amount == 0.f) {
+      // Keep REF aligned, but do not use stale features when speech resumes.
+      prime_ = true;
+      return;
+    }
     if (dl_rfft_f32_run(fft, spectrum) != ESP_OK) {
       // The calibrated output is already available in signal.
       cold_ = true;
@@ -83,10 +103,10 @@ class WakeBandMask {
     energies_(now, signal);
     energies_(now + BANDS, monitor);
     energies_(now + 2 * BANDS, spectrum);
-    if (cold_) {
+    if (prime_) {
       for (unsigned i = 0; i != 8; ++i)
         if (i != phase_) std::memcpy(history[i], now, sizeof(history[0]));
-      cold_ = false;
+      prime_ = false;
     }
     // Current spectra, one-hop deltas, then 3/7-hop deltas for each spectrum.
     std::memcpy(input, now, sizeof(history[0]));
@@ -109,6 +129,7 @@ class WakeBandMask {
         g += fraction * (gains[left + 1] - g);
       }
       g = std::max(floor_, g);
+      if (amount < 1.f) g = 1.f + amount * (g - 1.f);
       if (i == 0 || i == HOP)
         signal[i == 0 ? 0 : 1] *= g;
       else {
@@ -148,7 +169,8 @@ class WakeBandMask {
   uint32_t checksum_{};
   unsigned phase_{};
   float floor_{};
-  bool matched_{false}, cold_{true};
+  float low_power_{}, full_power_{}, power_{};
+  bool matched_{false}, cold_{true}, prime_{true};
 };
 
 }  // namespace esphome::esp_audio_stack

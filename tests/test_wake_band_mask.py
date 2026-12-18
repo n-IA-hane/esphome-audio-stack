@@ -52,7 +52,7 @@ float window_at(int i) { return (i+1) / 256.f; }
 int dl_rfft_f32_run(dl_fft_f32_t *fft, float *spectrum) {
   assert(reinterpret_cast<uintptr_t>(spectrum) % 16 == 0);
   ++fft->calls;
-  for (int i = 0; i < 256; ++i) {
+  for (int i = 0; fft->hop >= 0 && i < 256; ++i) {
     // At hop n the current input begins at n*128. Observe the actual
     // ramp after one hop of overlap and 47 samples of acoustic delay.
     int pos = fft->hop * 128 + i - 128 - 47;
@@ -126,6 +126,32 @@ int main() {
     mask.select_profile(42);
     assert(mask.active());
     hop(0,true,false);  // Matching profile restored without stale audio.
+
+    mask.configure(42, .08f, {w1,b1,s1,w2,b2,s2}, 128.f, 256.f);
+    mask.select_profile(42);
+    assert(mask.prepare());
+    auto level = [&](int amplitude, double power, bool first=false, float dc=0.f) {
+      dl_fft_f32_t fft{-1,0,dc,false};
+      std::array<float,256> signal{}, monitor{}, window{};
+      signal.fill(1.f);
+      window.fill(1.f);
+      const auto original = signal;
+      int16_t ref[128];
+      for (int i=0; i<128; ++i) ref[i] = i%2 ? amplitude : -amplitude;
+      mask.process(signal.data(), monitor.data(), ref, window.data(), &fft, first);
+      const double amount = std::clamp((power-128.*128.)/(256.*256.-128.*128.), 0., 1.);
+      assert(fft.calls == int(amount > 0));
+      if (amount == 0) assert(signal == original);
+      assert(std::abs(signal[0] - (1.-.5*amount)) < 1e-5);
+    };
+    // Closed-form response of the power envelope to a three-hop burst.
+    constexpr double decay = 127./128.;
+    level(64,32,true);
+    for (int i=1; i<=3; ++i) level(2048,2048.*2048.*(1.-std::pow(decay,i)),i==1);
+    const double peak = 2048.*2048.*(1.-std::pow(decay,3));
+    for (int i=1; i<=240; ++i) level(0,peak*std::pow(decay,i));
+    level(4096,4096.*4096./128.,false,4.f);  // Re-prime DC after the bypass.
+    level(64,32,true);  // A new stream discards the previous loud envelope.
     assert(allocations == 2 && releases == 0);
   }
   assert(releases == 1);

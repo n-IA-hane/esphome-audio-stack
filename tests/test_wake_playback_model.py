@@ -104,7 +104,10 @@ def config(directory, variant):
         }
     )
     if variant != "missing":
-        (directory / "mask.json").write_text(json.dumps(artificial_model()))
+        model = artificial_model()
+        if variant == "reference_rms":
+            model["reference_rms"] = [1234, 32768]
+        (directory / "mask.json").write_text(json.dumps(model))
     path = directory / "device.yaml"
     if variant == "extend":
         (directory / "device-base.yaml").write_text(
@@ -183,7 +186,7 @@ def run_generated_setter(directory, declarations, call, checksum):
     subprocess.run([exe], check=True)
 
 
-@pytest.mark.parametrize("variant", ["model", "absent", "extend"])
+@pytest.mark.parametrize("variant", ["model", "absent", "extend", "reference_rms"])
 def test_wake_mask_codegen(tmp_path, variant):
     with tempfile.TemporaryDirectory(dir=tmp_path) as scratch:
         d = Path(scratch)
@@ -225,9 +228,12 @@ def test_wake_mask_codegen(tmp_path, variant):
             ]
             assert [float(v) for v in cells] == pytest.approx(model[name])
         args = ", ".join("wake_mask_" + name for name in expected)
+        if variant == "reference_rms":
+            args += ", 1234, 32768"
         call = f"wake_dsp->set_playback_model({model['checksum']}UL, 0.08f, {args});"
+        assert main.count("wake_dsp->set_playback_model(") == 1
         assert call in main
-        if variant == "model":
+        if variant in ("model", "reference_rms"):
             run_generated_setter(d, declarations, call, model["checksum"])
 
 
@@ -275,6 +281,53 @@ def test_invalid_model(tmp_path, field, value):
     path = tmp_path / "model.json"
     path.write_text(json.dumps({**artificial_model(), field: value}))
     with pytest.raises(cv.Invalid):
+        MODEL.load_playback_model(path)
+
+
+@pytest.mark.parametrize("bounds", [[1, 2], [32767, 32768], [1, 32768]])
+def test_reference_rms_preserves_integer_bounds_and_rejects_extra_fields(
+    tmp_path, bounds
+):
+    path = tmp_path / "model.json"
+    model = artificial_model()
+    path.write_text(json.dumps(model))
+    assert "reference_rms" not in MODEL.load_playback_model(path)
+    model["reference_rms"] = bounds
+    path.write_text(json.dumps(model))
+    assert MODEL.load_playback_model(path)["reference_rms"] == bounds
+    model["extra"] = 1
+    path.write_text(json.dumps(model))
+    with pytest.raises(cv.Invalid, match="playback model fields"):
+        MODEL.load_playback_model(path)
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        None,
+        1,
+        "12",
+        {"low": 1, "full": 2},
+        [],
+        [1],
+        [1, 2, 3],
+        [0, 1],
+        [-1, 2],
+        [1, 32769],
+        [2, 1],
+        [2, 2],
+        [True, 2],
+        [1, False],
+        [1.0, 2],
+        [1, 2.0],
+        ["1", 2],
+        [1, [2]],
+    ],
+)
+def test_invalid_reference_rms(tmp_path, bounds):
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps({**artificial_model(), "reference_rms": bounds}))
+    with pytest.raises(cv.Invalid, match="reference_rms"):
         MODEL.load_playback_model(path)
 
 

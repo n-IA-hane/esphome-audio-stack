@@ -227,6 +227,15 @@ reference. Every 8 ms during playback it estimates which bands still contain
 speaker sound and attenuates them before the detector sees the audio. The
 model leaves the wake-word thresholds unchanged.
 
+A model file can also specify a pair of reference levels. Below the first
+level the wake microphone keeps its usual calibrated signal, skipping the
+extra FFT and neural inference. Between the two levels the model fades in.
+Above the second level it applies the full correction. The device measures
+the **electrical playback reference** with a roughly one-second power average.
+A quiet passage and a loud one can therefore get different treatment at
+the same speaker volume. Files without these levels apply the model throughout
+playback.
+
 The calibration checksum binds the model to the saved profile, including
 its sequence number. Check the boot log for **Playback model matches saved
 calibration**. A gain mismatch bypasses the calibrated path as usual. Saving
@@ -253,6 +262,7 @@ between adjacent bands. The full input order and FFT bin edges are in
 | `format` | `wake-band-mask-v1` |
 | `checksum` | Unsigned 32-bit checksum of the device's current `WakeProfile` |
 | `floor` | Minimum amplitude multiplier, fixed at 0.08 for this format |
+| `reference_rms` | Optional pair of increasing integer RMS amplitudes from 1 to 32768 on the calibrated PCM16 reference. Interpolation is linear in power. |
 | `w1` | 32 rows of 372 signed bytes, each followed by 12 zero padding bytes |
 | `b1`, `s1` | 32 float32 biases and 32 positive scales |
 | `w2` | 31 rows of 32 signed bytes |

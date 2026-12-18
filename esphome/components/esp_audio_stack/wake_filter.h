@@ -75,8 +75,8 @@ class WakeFilter
 #ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
   WakeBandMask &playback_model() { return residual_->mask; }
   void set_playback_model(uint32_t checksum, float floor, const int8_t *w1, const float *b1, const float *s1,
-                          const int8_t *w2, const float *b2, const float *s2) {
-    if (residual_ != nullptr) residual_->mask.configure(checksum, floor, {w1, b1, s1, w2, b2, s2});
+                          const int8_t *w2, const float *b2, const float *s2, float low = 0.f, float full = 0.f) {
+    if (residual_ != nullptr) residual_->mask.configure(checksum, floor, {w1, b1, s1, w2, b2, s2}, low, full);
   }
 #endif
   void set_output_limit(float limit) {

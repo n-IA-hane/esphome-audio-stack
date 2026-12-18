@@ -356,7 +356,12 @@ async def to_code(config):
                     ctype = cg.int8 if name in ("w1", "w2") else cg.float_
                     array_id = cg.unique_global_id(f"wake_mask_{name}", ctype)
                     arrays.append(cg.progmem_array(array_id, model[name], align=16))
-                cg.add(filt.set_playback_model(model["checksum"], model["floor"], *arrays))
+                # Older v1 files omit the ramp and keep the original setter call.
+                cg.add(
+                    filt.set_playback_model(
+                        model["checksum"], model["floor"], *arrays, *model.get("reference_rms", ())
+                    )
+                )
             cg.add(filt.set_output_limit(profile["max_gain"]))
         if auto or "mic_balance" in cal:
             cg.add_define("USE_ESP_AUDIO_STACK_WAKE_TRACKING")

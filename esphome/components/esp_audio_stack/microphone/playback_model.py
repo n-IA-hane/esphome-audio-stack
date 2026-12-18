@@ -76,7 +76,7 @@ def load_playback_model(path: Path):
         )
     except (OSError, ValueError, RecursionError) as err:
         raise cv.Invalid("Could not read playback model JSON") from err
-    if not isinstance(model, dict) or set(model) != {
+    if not isinstance(model, dict) or set(model) - {"reference_rms"} != {
         "format",
         "checksum",
         "floor",
@@ -87,6 +87,17 @@ def load_playback_model(path: Path):
         raise cv.Invalid(
             "Unsupported playback model format, expected wake-band-mask-v1"
         )
+    if "reference_rms" in model:
+        bounds = model["reference_rms"]
+        if (
+            not isinstance(bounds, list)
+            or len(bounds) != 2
+            or any(type(value) is not int for value in bounds)
+            or not 1 <= bounds[0] < bounds[1] <= 32768
+        ):
+            raise cv.Invalid(
+                "reference_rms requires two integer PCM amplitudes with 1 <= low < full <= 32768"
+            )
     checksum = model["checksum"]
     if type(checksum) is not int or not 0 <= checksum <= 0xFFFFFFFF:
         raise cv.Invalid("Playback model checksum must be a uint32")
