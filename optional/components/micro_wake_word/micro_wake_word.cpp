@@ -31,6 +31,9 @@ static const size_t DATA_TIMEOUT_MS = 50;
 // ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
 // significantly more stack than other variants, causing stack protection faults at 3072.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
+#elif defined(USE_MWW_MULTICHANNEL)
+// Account for the borrowed frontend view and per-input detection results.
+static const uint32_t INFERENCE_TASK_STACK_SIZE = 4096;
 #else
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
 #endif
@@ -86,6 +89,9 @@ static const LogString *micro_wake_word_state_to_string(State state) {
 
 void MicroWakeWord::dump_config() {
   ESP_LOGCONFIG(TAG, "microWakeWord:");
+#ifdef USE_MWW_MULTICHANNEL
+  ESP_LOGCONFIG(TAG, "  Input channels: %u", this->input_channels_);
+#endif
   // tskNO_AFFINITY is a cast expression, so this cannot be a preprocessor test; the compiler folds it
   if (MICRO_WAKE_WORD_TASK_CORE == tskNO_AFFINITY) {
     ESP_LOGCONFIG(TAG, "  Inference task core: any");
@@ -132,6 +138,22 @@ void MicroWakeWord::setup() {
     return;
   }
 
+#ifdef USE_MWW_MULTICHANNEL
+  this->input_channels_ = this->microphone_source_->get_audio_stream_info().get_channels();
+  if (this->input_channels_ == 0 || this->input_channels_ > ChannelFrontend::MAX_INPUTS) {
+    ESP_LOGE(TAG, "Invalid microphone channel count");
+    this->mark_failed();
+    return;
+  }
+  if (this->input_channels_ > 1) {
+    this->histories_ = RAMAllocator<ChannelHistory>().make_unique_array_for_overwrite(this->input_channels_ - 1);
+    if (!this->histories_)
+      ESP_LOGW(TAG, "Insufficient memory for extra microphone histories. Listening on the primary channel");
+  }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
+  this->channels_.set_merge_idle(true);
+#endif
+#endif
   this->microphone_source_->add_data_callback([this](const microphone::AudioCapture &capture) {
     if (this->state_ == State::STOPPED) {
       return;
@@ -195,6 +217,16 @@ void MicroWakeWord::inference_task(void *params) {
     }
 
     if (!(xEventGroupGetBits(this_mww->event_group_) & ERROR_BITS)) {
+#ifdef USE_MWW_MULTICHANNEL
+      this_mww->primary_only_ = !this_mww->histories_;
+      this_mww->channels_.reset();
+      uint32_t last_pcm = 0;
+      bool have_pcm = false;
+#ifdef USE_MICRO_WAKE_WORD_VAD
+      std::fill_n(this_mww->voice_, ChannelFrontend::MAX_INPUTS, false);
+      this_mww->vad_state_ = false;
+#endif
+#endif
       this_mww->microphone_source_->start();
       xEventGroupSetBits(this_mww->event_group_, EventGroupBits::TASK_RUNNING);
 
@@ -216,21 +248,56 @@ void MicroWakeWord::inference_task(void *params) {
         if (xEventGroupGetBits(this_mww->event_group_) & EventGroupBits::COMMAND_RESET_RING_BUFFER) {
           // Producer asked us to drain; run the consumer-side reset from this thread.
           audio_source->clear_buffered_data();
+#ifdef USE_MWW_MULTICHANNEL
+          if (this_mww->input_channels_ > 1) {
+            this_mww->reset_channels_();
+            have_pcm = false;
+            if (!this_mww->primary_only_) {
+              this_mww->primary_only_ = true;
+              ESP_LOGW(TAG, "Input overrun. Keeping the primary channel until the next start");
+            }
+          }
+#endif
           xEventGroupClearBits(this_mww->event_group_, EventGroupBits::COMMAND_RESET_RING_BUFFER);
         }
 
         audio_source->fill(pdMS_TO_TICKS(DATA_TIMEOUT_MS));
+#ifdef USE_MWW_MULTICHANNEL
+        if (this_mww->input_channels_ > 1) {
+          // A microphone can stop publishing during mute or calibration even
+          // when MWW stays started. Discard history once per discontinuity.
+          const uint32_t now = millis();
+          if (have_pcm && now - last_pcm >= 3 * DATA_TIMEOUT_MS) {
+            this_mww->reset_channels_();
+            have_pcm = false;
+          }
+          if (audio_source->available() >= bytes_per_frame) {
+            last_pcm = now;
+            have_pcm = true;
+          }
+        }
+#endif
 
         // The frontend buffers samples internally and only emits a feature once it has a full window, so we can
         // hand it whatever the source exposes. The frontend consumes at least one sample per call, so available()
         // strictly decreases and this loop always terminates.
-        while (audio_source->available() >= sizeof(int16_t)) {
-          const size_t samples_available = audio_source->available() / sizeof(int16_t);
+        while (audio_source->available() >= bytes_per_frame) {
+          const size_t samples_available = audio_source->available() / bytes_per_frame;
           const int16_t *audio_data = reinterpret_cast<const int16_t *>(audio_source->data());
 
           size_t processed_samples = 0;
+#ifdef USE_MWW_MULTICHANNEL
+          if (this_mww->input_channels_ > 1) {
+            if (!this_mww->process_channels_(audio_data, samples_available, processed_samples)) {
+              xEventGroupSetBits(this_mww->event_group_, EventGroupBits::ERROR_INFERENCE);
+              break;
+            }
+            audio_source->consume(processed_samples * bytes_per_frame);
+            continue;
+          }
+#endif
           const bool feature_generated =
-              this_mww->generate_features_(audio_data, samples_available, features_buffer, &processed_samples);
+              generate_features_(this_mww->frontend_state_, audio_data, samples_available, features_buffer, &processed_samples);
           audio_source->consume(processed_samples * sizeof(int16_t));
 
           if (feature_generated) {
@@ -250,6 +317,9 @@ void MicroWakeWord::inference_task(void *params) {
   xEventGroupSetBits(this_mww->event_group_, EventGroupBits::TASK_STOPPING);
 
   this_mww->unload_models_();
+#if defined(USE_MWW_MULTICHANNEL) && defined(USE_MICRO_WAKE_WORD_VAD)
+  this_mww->vad_state_ = false;
+#endif
   this_mww->microphone_source_->stop();
   FrontendFreeStateContents(&this_mww->frontend_state_);
 
@@ -554,11 +624,11 @@ void MicroWakeWord::set_state_(State state) {
   }
 }
 
-bool MicroWakeWord::generate_features_(const int16_t *audio_buffer, size_t samples_available,
+bool MicroWakeWord::generate_features_(FrontendState &state, const int16_t *audio_buffer, size_t samples_available,
                                        int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples) {
   *processed_samples = 0;
   struct FrontendOutput frontend_output =
-      FrontendProcessSamples(&this->frontend_state_, audio_buffer, samples_available, processed_samples);
+      FrontendProcessSamples(&state, audio_buffer, samples_available, processed_samples);
 
   if (frontend_output.size == 0) {
     return false;

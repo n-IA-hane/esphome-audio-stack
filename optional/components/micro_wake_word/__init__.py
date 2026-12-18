@@ -11,7 +11,9 @@ import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
 from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome.const import (
+    CONF_CHANNELS,
     CONF_FILE,
     CONF_ID,
     CONF_INTERNAL,
@@ -19,6 +21,7 @@ from esphome.const import (
     CONF_MODEL,
     CONF_PASSWORD,
     CONF_PATH,
+    CONF_PLATFORM,
     CONF_RAW_DATA_ID,
     CONF_REF,
     CONF_REFRESH,
@@ -45,6 +48,7 @@ CONF_TASK_CORE = "task_core"
 
 CONF_FEATURE_STEP_SIZE = "feature_step_size"
 CONF_MODELS = "models"
+CONF_MULTICHANNEL = "multichannel"
 CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_PREFER_INTERNAL_RAM = "prefer_internal_ram"
@@ -443,8 +447,9 @@ CONFIG_SCHEMA = cv.All(
                 min_bits_per_sample=16,
                 max_bits_per_sample=16,
                 min_channels=1,
-                max_channels=1,
+                max_channels=3,
             ),
+            cv.Optional(CONF_MULTICHANNEL, default=False): cv.boolean,
             cv.Optional(CONF_MODELS, default=[]): cv.ensure_list(
                 cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)
             ),
@@ -514,14 +519,49 @@ def _model_config_to_manifest_data(model_config):
     return _load_model_data(file)
 
 
+def _validate_channels(config):
+    source = config[CONF_MICROPHONE]
+    if not config[CONF_MULTICHANNEL]:
+        if len(source[CONF_CHANNELS]) > 1:
+            raise cv.Invalid("Selecting multiple microphone channels requires multichannel: true")
+        return config
+    mic = fv.get_declaring_config(source[CONF_MICROPHONE])
+    if mic.get(CONF_PLATFORM) != "esp_audio_stack":
+        return config
+    if "wake_filter" in mic:
+        from esphome.components.esp_audio_stack.microphone import enable_wake_pair
+
+        if source[CONF_CHANNELS] not in ([0], [0, 1]):
+            raise cv.Invalid("A paired wake filter uses channels [0, 1]")
+        enable_wake_pair(mic)
+        source[CONF_CHANNELS] = [0, 1]
+    elif "wake_channels" in mic and source[CONF_CHANNELS] == [0]:
+        source[CONF_CHANNELS] = [0, 1, 2]
+    return config
+
+
 def _feature_step_size_validate(config):
     features_step_size = None
 
-    for model_parameters in config[CONF_MODELS]:
+    models = list(config[CONF_MODELS])
+    if config[CONF_MULTICHANNEL] and CONF_VAD in config:
+        models.append(config[CONF_VAD])
+    for model_parameters in models:
         model_config = model_parameters.get(CONF_MODEL)
+        if model_config is None:
+            raise cv.Invalid("Each wake word entry requires a model")
         manifest, _ = _model_config_to_manifest_data(model_config)
 
-        model_step_size = manifest[KEY_MICRO][CONF_FEATURE_STEP_SIZE]
+        metadata = manifest[KEY_MICRO]
+        model_step_size = metadata[CONF_FEATURE_STEP_SIZE]
+        if config[CONF_MULTICHANNEL]:
+            if model_step_size <= 0:
+                raise cv.Invalid("A streaming model requires a positive feature_step_size")
+            for key in (CONF_TENSOR_ARENA_SIZE, CONF_SLIDING_WINDOW_SIZE):
+                if model_parameters.get(key, metadata[key]) <= 0:
+                    raise cv.Invalid(f"A streaming model requires a positive {key}")
+            if not 0 <= model_parameters.get(CONF_PROBABILITY_CUTOFF, metadata[CONF_PROBABILITY_CUTOFF]) <= 1:
+                raise cv.Invalid("The probability_cutoff must be between 0 and 1")
 
         if features_step_size is None:
             features_step_size = model_step_size
@@ -530,6 +570,7 @@ def _feature_step_size_validate(config):
 
 
 FINAL_VALIDATE_SCHEMA = cv.All(
+    _validate_channels,
     cv.Schema(
         {
             cv.Required(
@@ -553,6 +594,8 @@ async def to_code(config):
     cg.add(var.set_microphone_source(mic_source))
 
     cg.add_define("USE_MICRO_WAKE_WORD")
+    if config[CONF_MULTICHANNEL]:
+        cg.add_define("USE_MWW_MULTICHANNEL")
     cg.add_define(
         "MICRO_WAKE_WORD_TASK_CORE",
         cg.RawExpression("tskNO_AFFINITY")
@@ -577,16 +620,17 @@ async def to_code(config):
     cg.add_build_flag("-DTF_LITE_DISABLE_X86_NEON")
     cg.add_build_flag("-DESP_NN")
 
+    models = list(config[CONF_MODELS])
     if vad_model := config.get(CONF_VAD):
         cg.add_define("USE_MICRO_WAKE_WORD_VAD")
 
         # Use the general model loading code for the VAD codegen
-        config[CONF_MODELS].append(vad_model)
+        models.append(vad_model)
 
     # Default feature step size for runtime models
     feature_step_size = 10
 
-    for i, model_parameters in enumerate(config[CONF_MODELS]):
+    for i, model_parameters in enumerate(models):
         model_config = model_parameters.get(CONF_MODEL)
         data = []
         manifest, data = _model_config_to_manifest_data(model_config)
@@ -607,7 +651,8 @@ async def to_code(config):
         # Update feature step size from manifest
         feature_step_size = manifest[KEY_MICRO][CONF_FEATURE_STEP_SIZE]
 
-        if manifest[KEY_WAKE_WORD] == "vad":
+        # A custom VAD may have a translated label. Its configured role is authoritative.
+        if model_parameters is vad_model:
             cg.add(
                 var.add_vad_model(
                     prog_arr,

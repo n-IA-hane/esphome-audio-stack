@@ -22,6 +22,10 @@
 #include <frontend.h>
 #include <frontend_util.h>
 
+#ifdef USE_MWW_MULTICHANNEL
+#include "channel_frontend.h"
+#endif
+
 namespace esphome::micro_wake_word {
 
 static constexpr uint16_t DEFAULT_RING_BUFFER_DURATION_MS = 120;
@@ -149,6 +153,18 @@ class MicroWakeWord final : public Component
   // Audio frontend handles generating spectrogram features
   struct FrontendConfig frontend_config_;
   struct FrontendState frontend_state_;
+#ifdef USE_MWW_MULTICHANNEL
+  ChannelFrontend channels_;
+  RAMUniquePtr<ChannelHistory[]> histories_;
+  uint8_t input_channels_{1};
+  bool primary_only_{false};
+#ifdef USE_MICRO_WAKE_WORD_VAD
+  bool voice_[ChannelFrontend::MAX_INPUTS]{};
+#endif
+  void reset_channels_();
+  bool process_channels_(const int16_t *samples, size_t frames, size_t &used);
+  bool classify_channels_(const int8_t *features, bool shared);
+#endif
 
   // Handles managing the stop/state of the inference task
   EventGroupHandle_t event_group_;
@@ -182,8 +198,8 @@ class MicroWakeWord final : public Component
   /// @param features_buffer (int8_t *) Buffer to store the generated feature, valid only when the return value is true
   /// @param processed_samples (size_t *) Set to the number of samples consumed from the input buffer
   /// @return True if a new feature was generated; false if more samples are required
-  bool generate_features_(const int16_t *audio_buffer, size_t samples_available,
-                          int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples);
+  static bool generate_features_(FrontendState &state, const int16_t *audio_buffer, size_t samples_available,
+                                 int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples);
 
   /// @brief Processes any new probabilities for each model. If any wake word is detected, it will send a DetectionEvent
   /// to the detection_queue_.
