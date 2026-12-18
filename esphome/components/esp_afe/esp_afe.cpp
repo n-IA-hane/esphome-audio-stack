@@ -556,7 +556,30 @@ bool EspAfe::set_reinit_flag_(std::atomic<bool> &flag, bool enabled, const char 
   return false;
 }
 
+#ifdef USE_ESP_AFE_WAKENET
+void EspAfe::loop() {
+  this->disable_loop();
+  const uint32_t session = this->wake_session_.load(std::memory_order_acquire);
+  auto count = this->pending_wakes_.exchange(0, std::memory_order_acq_rel);
+  while (count != 0) {
+    if (!this->accepting_processing_() || this->drain_request_.load(std::memory_order_acquire) ||
+        this->wake_session_.load(std::memory_order_acquire) != session ||
+        !this->wake_unmuted_.load(std::memory_order_acquire) || this->wake_mic_->get_mute_state())
+      return;
+    this->wake_trigger_.trigger(this->wake_word_);
+    --count;
+  }
+}
+#endif
+
 void EspAfe::setup() {
+#ifdef USE_ESP_AFE_WAKENET
+  if (!this->prepare_wakenet_()) {
+    ESP_LOGE(TAG, "WakeNet model or word unavailable");
+    this->mark_failed();
+    return;
+  }
+#endif
   if (!this->recreate_instance_(false)) {
     this->mark_failed();
     return;
@@ -851,6 +874,11 @@ bool EspAfe::pause_pipeline_() {
       return false;
     }
   }
+#ifdef USE_ESP_AFE_WAKENET
+  // GMF has now detached the previous result producer under its callback lock.
+  this->pending_wakes_.store(0, std::memory_order_release);
+  this->wake_session_.fetch_add(1, std::memory_order_release);
+#endif
   this->afe_pipeline_running_ = false;
   this->afe_pipeline_paused_ = true;
   return true;

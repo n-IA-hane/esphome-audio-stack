@@ -28,6 +28,12 @@
 
 #include "afe_manager_features.h"
 
+#ifdef USE_ESP_AFE_WAKENET
+#include <cstdlib>
+#include <esp_wn_models.h>
+extern "C" srmodel_list_t *audio_stack_sr_models();
+#endif
+
 namespace esphome::esp_afe {
 
 static const char *const TAG = "esp_afe";
@@ -109,8 +115,12 @@ void EspAfe::configure_afe_features_(afe_config_t *cfg, int afe_mic_channels) {
   cfg->vad_mute_playback = this->vad_mute_playback_;
   cfg->vad_enable_channel_trigger = this->vad_enable_channel_trigger_;
 
+#ifdef USE_ESP_AFE_WAKENET
+  cfg->wakenet_init = true;
+#else
   cfg->wakenet_init = false;
   cfg->wakenet_model_name = nullptr;
+#endif
   cfg->wakenet_model_name_2 = nullptr;
 
   const bool use_post_afe_agc = afe_mic_channels >= 2 && this->agc_enabled_.load(std::memory_order_relaxed);
@@ -138,6 +148,26 @@ void EspAfe::configure_afe_features_(afe_config_t *cfg, int afe_mic_channels) {
   afe_config_check(cfg);
 }
 
+#ifdef USE_ESP_AFE_WAKENET
+bool EspAfe::prepare_wakenet_() {
+  auto *models = audio_stack_sr_models();
+  if (models == nullptr || this->wake_model_ == nullptr || this->wake_mic_ == nullptr)
+    return false;
+  // esp_srmodel_exists checks an exact name. Its legacy string parameter is read-only.
+  const int index = esp_srmodel_exists(models, const_cast<char *>(this->wake_model_));
+  if (index < 0 || esp_wn_handle_from_name(this->wake_model_) == nullptr)
+    return false;
+  char *words = esp_srmodel_get_wake_words(models, models->model_name[index]);
+  if (words == nullptr)
+    return false;
+  this->wake_word_.assign(words);
+  std::free(words);
+  // All supported registry models have one label. Never report a different
+  // model's label or silently treat a multi-word string as one detection.
+  return !this->wake_word_.empty() && this->wake_word_.find(';') == std::string::npos;
+}
+#endif
+
 bool EspAfe::build_instance_(AfeInstance *instance) {
   if (instance == nullptr) {
     return false;
@@ -162,8 +192,13 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
     fmt[afe_mic_channels + 1] = '\0';
   }
 
+#ifdef USE_ESP_AFE_WAKENET
+  auto *models = audio_stack_sr_models();
+#else
+  constexpr auto models = nullptr;
+#endif
   afe_config_t *cfg =
-      afe_config_init(fmt, nullptr, static_cast<afe_type_t>(this->afe_type_), static_cast<afe_mode_t>(this->afe_mode_));
+      afe_config_init(fmt, models, static_cast<afe_type_t>(this->afe_type_), static_cast<afe_mode_t>(this->afe_mode_));
 
   if (cfg == nullptr) {
     ESP_LOGE(TAG, "afe_config_init failed for input_format=%s type=%d mode=%d", fmt, this->afe_type_, this->afe_mode_);
@@ -171,6 +206,14 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
   }
 
   this->configure_afe_features_(cfg, afe_mic_channels);
+#ifdef USE_ESP_AFE_WAKENET
+  if (!cfg->wakenet_init || cfg->wakenet_model_name == nullptr ||
+      std::strcmp(cfg->wakenet_model_name, this->wake_model_) != 0 || cfg->wakenet_model_name_2 != nullptr) {
+    ESP_LOGE(TAG, "AFE cannot activate WakeNet model %s", this->wake_model_);
+    afe_config_free(cfg);
+    return false;
+  }
+#endif
 
   const esp_afe_sr_iface_t *handle = esp_afe_handle_from_config(cfg);
   if (handle == nullptr) {

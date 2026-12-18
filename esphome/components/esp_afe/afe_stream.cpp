@@ -263,6 +263,15 @@ void EspAfe::manager_result_cb_(afe_fetch_result_t *result, void *ctx) {
   self->last_fetch_raw_data_channels_.store(result->raw_data_channels, std::memory_order_relaxed);
   self->last_fetch_data_size_.store(result->data_size, std::memory_order_relaxed);
 #endif
+#ifdef USE_ESP_AFE_WAKENET
+  // CHANNEL_VERIFIED is a later acknowledgement, not another wake. GMF holds
+  // its result lock here, so leave all automations on the ESPHome main thread.
+  if (result->wakeup_state == WAKENET_DETECTED && result->wakenet_model_index == 1 && result->wake_word_index == 1 &&
+      self->wake_unmuted_.load(std::memory_order_acquire)) {
+    self->pending_wakes_.fetch_add(1, std::memory_order_release);
+    self->enable_loop_soon_any_context();
+  }
+#endif
   self->voice_present_.store(self->vad_enabled_.load(std::memory_order_relaxed) && result->vad_state == VAD_SPEECH,
                              std::memory_order_relaxed);
   esp_gmf_payload_t payload{};

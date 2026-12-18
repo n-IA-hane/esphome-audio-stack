@@ -6,16 +6,25 @@
 #include "sdkconfig.h"
 extern "C" {
 #include "model_path.h"
-extern const unsigned char _binary_call_nsnet_start[];
+extern const unsigned char _binary_audio_stack_models_start[];
 }
 
-// ESP-SR has one global model registry. Never replace another owner's list.
-extern "C" char *audio_stack_tx_model() {
+// The packed data lives in the app image. AFE restarts and calls borrow the
+// same list. Do not overwrite or release a registry owned by another component.
+extern "C" srmodel_list_t *audio_stack_sr_models() {
   auto *models = get_static_srmodels();
-  if (models == nullptr) models = srmodel_load(_binary_call_nsnet_start);
-#ifdef CONFIG_SR_NSN_NSNET2
-  return esp_srmodel_filter(models, "nsnet2", nullptr);
-#else
-  return esp_srmodel_filter(models, "nsnet3", nullptr);
-#endif
+  return models != nullptr ? models : srmodel_load(_binary_audio_stack_models_start);
 }
+
+#if defined(CONFIG_SR_NSN_NSNET2) || defined(CONFIG_SR_NSN_NSNET3)
+extern "C" char *audio_stack_tx_model() {
+  auto *models = audio_stack_sr_models();
+#ifdef CONFIG_SR_NSN_NSNET2
+  char name[] = "nsnet2";
+#else
+  char name[] = "nsnet3";
+#endif
+  const int index = esp_srmodel_exists(models, name);
+  return index < 0 ? nullptr : models->model_name[index];
+}
+#endif

@@ -4,22 +4,23 @@
 # https://github.com/sponsors/n-IA-hane
 
 idf_component_register(SRCS "model.cpp" REQUIRES espressif__esp-sr)
-if(CONFIG_SR_NSN_NSNET2)
-  set(model nsnet2)
-elseif(CONFIG_SR_NSN_NSNET3)
-  set(model nsnet3)
-else()
-  message(FATAL_ERROR "Select NSNet2 or NSNet3 for call audio")
-endif()
 
+# ESP-SR has a single global registry. Pack selected wake and call models
+# together, using the vendor's target-specific file selection and naming.
 idf_component_get_property(sr espressif__esp-sr COMPONENT_DIR)
 idf_build_get_property(python PYTHON)
-set(input "${sr}/model/nsnet_model/${model}")
-set(output "${CMAKE_CURRENT_BINARY_DIR}/call_${model}.bin")
-set(pack "${CMAKE_CURRENT_LIST_DIR}/pack.py")
+set(packer "${sr}/model/movemodel.py")
+set(output "${CMAKE_CURRENT_BINARY_DIR}/srmodels/srmodels.bin")
+file(STRINGS "${SDKCONFIG}" enabled REGEX "^CONFIG_SR_(WN_WN|NSN_NSNET)[A-Za-z0-9_]+=y$")
+set(model_inputs)
+foreach(option IN LISTS enabled)
+  string(REGEX REPLACE "^CONFIG_SR_(WN|NSN)_(.+)=y$" "\\2" name "${option}")
+  string(TOLOWER "${name}" name)
+  file(GLOB files "${sr}/model/*_model/${name}/*")
+  list(APPEND model_inputs ${files})
+endforeach()
 add_custom_command(OUTPUT "${output}"
-  COMMAND "${python}" -B "${pack}" "${sr}/model" "${model}" "${output}"
-  DEPENDS "${pack}" "${sr}/model/pack_model.py" "${input}/_MODEL_INFO_"
-          "${input}/${model}_index" "${input}/${model}_data"
+  COMMAND "${python}" -B "${packer}" -d1 "${SDKCONFIG}" -d2 "${sr}" -d3 "${CMAKE_CURRENT_BINARY_DIR}"
+  DEPENDS "${SDKCONFIG}" "${packer}" "${sr}/model/pack_model.py" ${model_inputs}
   VERBATIM)
-target_add_binary_data(${COMPONENT_LIB} "${output}" BINARY RENAME_TO call_nsnet ALIGN 16)
+target_add_binary_data(${COMPONENT_LIB} "${output}" BINARY RENAME_TO audio_stack_models ALIGN 16)

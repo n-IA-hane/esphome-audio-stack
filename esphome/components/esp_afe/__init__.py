@@ -7,11 +7,11 @@ from pathlib import Path
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import psram
+from esphome.components import microphone, psram
 from esphome.components.esp32 import add_idf_component
 import esphome.config_validation as cv
 import esphome.final_validate as fv
-from esphome.const import CONF_ID, CONF_MODE, CONF_TYPE, Framework
+from esphome.const import CONF_ID, CONF_MICROPHONE, CONF_MODE, CONF_MODEL, CONF_TYPE, Framework
 from esphome.core import CORE
 
 CODEOWNERS = ["@n-IA-hane"]
@@ -94,6 +94,40 @@ CONF_FETCH_RING_IN_PSRAM = "fetch_ring_in_psram"
 CONF_INPUT_FORMAT = "input_format"
 CONF_OUTPUT_PREBUFFER_FRAMES = "output_prebuffer_frames"
 CONF_GMF_SOURCE = "gmf_source"
+CONF_WAKENET = "wakenet"
+CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
+
+# Intersection of Kconfig options and model directories in pinned ESP-SR 2.6.2.
+# Validate without downloading the IDF component during ESPHome configuration.
+WAKENET_MODELS = """
+wn10_alexa wn10_de_halloesp wn10_deepseek wn10_dou4bao1dou4bao1 wn10_en_heybuddy wn10_es_holaesp
+wn10_fr_bonjouresp wn10_heyhermes wn10_heynova wn10_heypamet wn10_hiesp wn10_hilexin_int16
+wn10_himuse wn10_ja_airisu wn10_ja_konnichihaesp wn10_mosaico wn10_nihaoxiaozhi
+wn10_nihaoxiaozhi_int16 wn10_pt_olaesp wn10_ru_privetesp wn10_shuang1er2 wn10_sophia
+wn10_tu2tu2ni3hao3 wn10_xiaoaitongxue wn10_xiaoaitongxue_int16 wn10s_hilexin wn9_alexa
+wn9_astrolabe_tts wn9_bluechip_tts2 wn9_computer_tts wn9_hai1xiao3ou1_tts3 wn9_hai1xiao3xiang4_tts3
+wn9_haixiaowu_tts wn9_heyily_tts2 wn9_heyivy_tts2 wn9_heykira_tts3 wn9_heyprinter_tts
+wn9_heywanda_tts wn9_heywillow_tts wn9_hiandy_tts2 wn9_hiesp wn9_hifairy_tts2 wn9_hijason_tts2
+wn9_hijolly_tts2 wn9_hijoy_tts wn9_hilexin wn9_hilili_tts wn9_himfive wn9_himiaomiao_tts
+wn9_hitelly_tts wn9_hiwalle_tts2 wn9_jarvis_tts wn9_linaiban_tts2 wn9_miaomiaotongxue_tts
+wn9_mycroft_tts wn9_ni3hao3xiao3mai4_tts2 wn9_ni3hao3xiao3rui4_tts3 wn9_nihaobaiying_tts2
+wn9_nihaodongdong_tts2 wn9_nihaomiaoban_tts2 wn9_nihaoxiaoan_tts2 wn9_nihaoxiaoxin_tts
+wn9_nihaoxiaoyi_tts2 wn9_nihaoxiaozhi_tts wn9_sophia_tts wn9_xiao3feng1xiao3feng1_tts3
+wn9_xiao3jia1xiao3jia1_tts3 wn9_xiaoaitongxue wn9_xiaobinxiaobin_tts wn9_xiaojianxiaojian_tts2
+wn9_xiaokangtongxue_tts2 wn9_xiaolongxiaolong_tts wn9_xiaoluxiaolu_tts2 wn9_xiaomeitongxue_tts
+wn9_xiaomingtongxue_tts2 wn9_xiaosurou_tts2 wn9_xiaotexiaote_tts2 wn9_xiaoyaxiaoya_tts2
+wn9_xiaoyutongxue_tts2 wn9l_fr_bonjouresp_tts3 wn9l_histackchan_tts3 wn9l_ja_konnichihaesp_tts3
+wn9l_ni3hao3xing1bao3_tts3 wn9l_nihaoxiaozhi_tts3 wn9l_xiaoaitongxue wn9s_hiesp wn9s_hijason
+wn9s_hilexin wn9s_nihaoxiaozhi
+""".split()
+
+WAKENET_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_MODEL): cv.one_of(*WAKENET_MODELS, lower=True),
+        cv.GenerateID(CONF_MICROPHONE): cv.use_id(microphone.Microphone),
+        cv.Required(CONF_ON_WAKE_WORD_DETECTED): automation.validate_automation(single=True),
+    }
+)
 
 AFE_TYPES = {
     "sr": 0,  # AFE_TYPE_SR: speech recognition, linear AEC (preserves spectrum for MWW)
@@ -153,6 +187,7 @@ CONFIG_SCHEMA = cv.All(
             # The path is the gmf_ai_audio component directory, not another engine.
             cv.Optional(CONF_GMF_SOURCE): cv.directory,
             cv.GenerateID(): cv.declare_id(EspAfe),
+            cv.Optional(CONF_WAKENET): WAKENET_SCHEMA,
             cv.Optional(CONF_TYPE, default="sr"): cv.enum(AFE_TYPES, lower=True),
             cv.Optional(CONF_MODE, default="low_cost"): cv.enum(AFE_MODES, lower=True),
             cv.Optional(CONF_MIC_NUM, default=1): cv.int_range(min=1, max=2),
@@ -266,6 +301,18 @@ def _post_agc_required(config):
 
 
 def _final_validate_post_agc(config):
+    if wake := config.get(CONF_WAKENET):
+        full = fv.full_config.get()
+        mic = next((m for m in full.get("microphone", []) if m[CONF_ID] == wake[CONF_MICROPHONE]), {})
+        stacks = full.get("esp_audio_stack", [])
+        if isinstance(stacks, dict):
+            stacks = [stacks]
+        if "wake_filter" in mic or not any(
+            stack.get("processor_id") == config[CONF_ID]
+            and stack[CONF_ID] == mic.get("esp_audio_stack_id")
+            for stack in stacks
+        ):
+            raise cv.Invalid("wakenet requires the ordinary microphone on the Audio Stack using this esp_afe")
     config[CONF_POST_AFE_AGC_SUPPORT] = _post_agc_required(config)
     return config
 
@@ -286,6 +333,19 @@ async def to_code(config):
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+
+    if wake := config.get(CONF_WAKENET):
+        from esphome.components.esp_audio_stack.esp_sr import add_wakenet
+
+        model = wake[CONF_MODEL]
+        add_wakenet(model)
+        mic = await cg.get_variable(wake[CONF_MICROPHONE])
+        cg.add(var.set_wakenet(model, mic))
+        await automation.build_automation(
+            var.get_wake_word_detected_trigger(),
+            [(cg.std_string, "wake_word")],
+            wake[CONF_ON_WAKE_WORD_DETECTED],
+        )
 
     cg.add(var.set_afe_type(config[CONF_TYPE]))
     cg.add(var.set_afe_mode(config[CONF_MODE]))
@@ -313,10 +373,17 @@ async def to_code(config):
     cg.add(var.set_ringbuf_size(config[CONF_RINGBUF_SIZE]))
     cg.add(var.set_feed_task_core(config[CONF_FEED_TASK_CORE]))
     cg.add(var.set_feed_task_priority(config[CONF_FEED_TASK_PRIORITY]))
-    cg.add(var.set_feed_task_stack_size(config[CONF_FEED_TASK_STACK_SIZE]))
+    # Match the ESP-Skainet AFE example's feed and fetch budgets for WakeNet.
+    # Keep higher user settings and the normal GMF defaults for other profiles.
+    feed_size = config[CONF_FEED_TASK_STACK_SIZE]
+    fetch_size = config[CONF_FETCH_TASK_STACK_SIZE]
+    if CONF_WAKENET in config:
+        feed_size = max(feed_size, 8192)
+        fetch_size = max(fetch_size, 4096)
+    cg.add(var.set_feed_task_stack_size(feed_size))
     cg.add(var.set_fetch_task_core(config[CONF_FETCH_TASK_CORE]))
     cg.add(var.set_fetch_task_priority(config[CONF_FETCH_TASK_PRIORITY]))
-    cg.add(var.set_fetch_task_stack_size(config[CONF_FETCH_TASK_STACK_SIZE]))
+    cg.add(var.set_fetch_task_stack_size(fetch_size))
     cg.add(var.set_reconfigure_task_core(config[CONF_RECONFIGURE_TASK_CORE]))
     cg.add(var.set_reconfigure_task_priority(config[CONF_RECONFIGURE_TASK_PRIORITY]))
     cg.add(var.set_reconfigure_task_stack_size(config[CONF_RECONFIGURE_TASK_STACK_SIZE]))

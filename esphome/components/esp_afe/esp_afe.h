@@ -7,6 +7,10 @@
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#ifdef USE_ESP_AFE_WAKENET
+#include "esphome/components/microphone/microphone.h"
+#include <string>
+#endif
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
@@ -135,7 +139,27 @@ class EspAfe final : public Component, public AudioProcessor {
   // Publish consumer intent without waiting for GMF. The existing reconfigure
   // owner retires a completed acquisition before admitting its replacement.
   void set_processing_active(bool active) override;
+#ifdef USE_ESP_AFE_WAKENET
+  void set_wakenet(const char *model, microphone::Microphone *mic) {
+    this->wake_model_ = model;
+    this->wake_mic_ = mic;
+  }
+  Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_trigger_; }
+  void loop() override;
+#endif
   bool wants_background_input() const override {
+#ifdef USE_ESP_AFE_WAKENET
+    // Audio Stack polls this from its main loop. Mute is owned by the microphone.
+    const bool listen = this->wake_mic_ != nullptr && !this->is_failed() && !this->wake_mic_->get_mute_state();
+    // VAD can keep GMF running while muted. Discard any queued detections on
+    // both transitions, without reading the microphone from the fetch task.
+    if (listen != this->wake_unmuted_.load(std::memory_order_relaxed)) {
+      this->pending_wakes_.store(0, std::memory_order_release);
+      this->wake_unmuted_.store(listen, std::memory_order_release);
+    }
+    if (listen)
+      return true;
+#endif
     return this->continuous_vad_ && this->vad_enabled_.load(std::memory_order_relaxed);
   }
 
@@ -298,10 +322,26 @@ class EspAfe final : public Component, public AudioProcessor {
   // running the pipeline is pointless, so recreate_instance_ and the runtime
   // toggle paths tear the instance down instead of rebuilding it.
   bool all_features_disabled_() const {
+#ifdef USE_ESP_AFE_WAKENET
+    if (this->wake_model_ != nullptr)
+      return false;
+#endif
     return !this->aec_enabled_.load(std::memory_order_relaxed) && !this->ns_enabled_.load(std::memory_order_relaxed) &&
            !this->agc_enabled_.load(std::memory_order_relaxed) && !this->vad_enabled_.load(std::memory_order_relaxed) &&
            !this->is_se_enabled();
   }
+
+#ifdef USE_ESP_AFE_WAKENET
+  bool prepare_wakenet_();
+  const char *wake_model_{nullptr};
+  microphone::Microphone *wake_mic_{nullptr};
+  std::string wake_word_;
+  Trigger<std::string> wake_trigger_;
+  // A single, immutable wake word needs a count, never a borrowed fetch buffer.
+  mutable std::atomic<bool> wake_unmuted_{false};
+  mutable std::atomic<uint32_t> pending_wakes_{0};
+  std::atomic<uint32_t> wake_session_{0};
+#endif
 
   // GMF AFE manager and config. The config must outlive the manager because
   // esp-sr stores pointers into it.
