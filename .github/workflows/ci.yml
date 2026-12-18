@@ -70,8 +70,26 @@ jobs:
           echo "cedcd03d08a9d2884e5b01c7eb746ee9649d3d1b017f64b299de43b3914ffb0b  .test-deps/dl_fft.zip" | sha256sum -c -
           python -m zipfile -e .test-deps/dl_fft.zip .test-deps/dl_fft
           echo "DL_FFT_SOURCE=$PWD/.test-deps/dl_fft" >> "$GITHUB_ENV"
+      - name: Fetch the pinned speech frontend, TFLite Micro and reference wake models
+        run: |
+          cd .test-deps
+          base=https://components-file.espressif.com/components
+          curl -fsSL --retry 3 "$base/esphome/esp-micro-speech-features/1.2.3/esphome__esp-micro-speech-features-v1.2.3.zip" -o speech.zip
+          curl -fsSL --retry 3 "$base/espressif/esp-tflite-micro/1.4.1/espressif__esp-tflite-micro-v1.4.1.zip" -o tflm.zip
+          echo "052a8f32e7a82f49593bfdc067638a8cee6542443726d1a7e5b01b3bd9d67eac  speech.zip" | sha256sum -c -
+          echo "e62d1c6dfbe4801ef3627e3e87a314196f6a81c23a1ecf4fb8272cdcd097a497  tflm.zip" | sha256sum -c -
+          python -m zipfile -e speech.zip speech
+          python -m zipfile -e tflm.zip tflm
+          mkdir models
+          base=https://raw.githubusercontent.com/esphome/micro-wake-word-models/40ff33f57f8fc6ad71a75ef085abbf742495b225/models
+          for model in alexa v2/alexa v2/hey_jarvis v2/hey_mycroft v2/okay_nabu v2/vad; do
+            curl -fsSL --retry 3 "$base/$model.tflite" -o "models/${model//\//-}.tflite"
+          done
+          echo "MWW_FEATURES_SOURCE=$PWD/speech" >> "$GITHUB_ENV"
+          echo "MWW_TFLM_SOURCE=$PWD/tflm" >> "$GITHUB_ENV"
+          echo "MWW_TEST_MODELS=$PWD/models" >> "$GITHUB_ENV"
       - name: Lint component and tests
-        run: python -m ruff check esphome tests tools
+        run: python -m ruff check esphome optional tests tools
       - name: Run contract tests
         run: python -m pytest -q -ra --junitxml=test-results/native.xml
       - name: Preserve native test results
