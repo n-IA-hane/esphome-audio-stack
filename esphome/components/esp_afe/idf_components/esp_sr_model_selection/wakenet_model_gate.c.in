@@ -1,0 +1,14 @@
+// From https://github.com/n-IA-hane/esphome-audio-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
+#include <stddef.h>
+#include "esp_wn_models.h"
+
+// Without a WakeNet model there is no detector to resolve. Leave other
+// ESP-SR APIs, including wake word name lookup, with the vendor.
+const esp_wn_iface_t *__wrap_esp_wn_handle_from_name(const char *model_name) {
+  (void) model_name;
+  return NULL;
+}
