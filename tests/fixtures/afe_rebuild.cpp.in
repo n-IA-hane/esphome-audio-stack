@@ -39,8 +39,11 @@ struct Ring {
 };
 using StaticRingbuffer_t=Ring;
 Ring*xRingbufferCreateStatic(size_t,unsigned,uint8_t*,StaticRingbuffer_t*ring){return ring;}
-int xRingbufferSendAcquire(Ring*r,void**p,size_t n,unsigned){assert(n<=sizeof(r->data));*p=r->data;r->pending=n;return pdTRUE;}
-int xRingbufferSendComplete(Ring*r,void*p){assert(p==r->data);r->bytes=r->pending;return pdTRUE;}
+int xRingbufferSendAcquire(Ring*r,void**p,size_t n,unsigned){
+ assert(n<=sizeof(r->data));if(r->pending||r->bytes)return 0;
+ *p=r->data;r->pending=n;return pdTRUE;
+}
+int xRingbufferSendComplete(Ring*r,void*p){assert(p==r->data&&r->pending);r->bytes=r->pending;r->pending=0;return pdTRUE;}
 unsigned copy_sends=0;
 int xRingbufferSend(Ring*r,const void*p,size_t n,unsigned){++copy_sends;return r->write_without_replacement(p,n,0,false)>0;}
 void*xRingbufferReceive(Ring*r,size_t*n,unsigned){*n=r->bytes;return r->bytes?r->data:nullptr;}
@@ -118,7 +121,7 @@ struct EspAfe {
  }
  void destroy_instance_(AfeInstance*p){delete p->manager;delete p->config;*p={};}
  bool start_pipeline_();bool pause_pipeline_();void stop_pipeline_();void drain_feed_input_ring_();
- void flush_pipeline_before_stop_(){}
+ void flush_pipeline_before_stop_();
  void update_fetch_ring_free_pct_(){}
  static int manager_read_cb_(void*,int,void*,unsigned){return 0;}
  static void manager_result_cb_(void*,void*){}

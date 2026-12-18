@@ -362,7 +362,7 @@ class EspAfe final : public Component, public AudioProcessor {
   std::atomic<int32_t> last_fetch_data_size_{-1};
 #endif
   bool afe_pipeline_running_{false};
-  bool afe_pipeline_paused_{false};
+  std::atomic<bool> afe_pipeline_paused_{false};
 
   int feed_chunksize_{0};     // per-channel samples expected by feed()
   int fetch_chunksize_{0};    // mono output samples returned by fetch()

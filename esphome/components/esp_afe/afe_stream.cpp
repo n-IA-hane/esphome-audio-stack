@@ -241,10 +241,14 @@ int32_t EspAfe::manager_read_cb_(void *buffer, int bytes, void *ctx, uint32_t ti
   esp_gmf_payload_t payload{};
   payload.buf = static_cast<uint8_t *>(buffer);
   payload.buf_length = static_cast<uint32_t>(bytes);
-  if (self->gmf_input_acquire_(&payload, static_cast<uint32_t>(bytes), static_cast<int>(ticks)) != ESP_GMF_IO_OK) {
-    return 0;
+  const auto status = self->gmf_input_acquire_(&payload, static_cast<uint32_t>(bytes), static_cast<int>(ticks));
+  // GMF reports every short read as an error. Once suspended it cannot start
+  // another read. Finish the interrupted one with silence, never stale audio.
+  if (status == ESP_GMF_IO_ABORT && self->afe_pipeline_paused_.load(std::memory_order_acquire)) {
+    memset(buffer, 0, bytes);
+    return bytes;
   }
-  return static_cast<int32_t>(payload.valid_size);
+  return status == ESP_GMF_IO_OK ? static_cast<int32_t>(payload.valid_size) : 0;
 }
 
 void EspAfe::manager_result_cb_(afe_fetch_result_t *result, void *ctx) {
@@ -316,9 +320,8 @@ esp_gmf_err_io_t EspAfe::gmf_input_acquire_(esp_gmf_payload_t *load, uint32_t wa
   const bool active_at_entry = accepting_input();
   TickType_t read_wait = static_cast<TickType_t>(wait_ticks);
   if (!active_at_entry) {
-    // The read callback maps interruption to no bytes, not valid PCM. Do not
-    // synthesize zero frames while the caller is trying to pause: the manager's
-    // higher-priority feed task could starve that caller.
+    // Do not feed silence while suspension is pending. The higher-priority
+    // feed task could otherwise starve the owner trying to suspend it.
     // The existing flush item wakes this read. Bound an otherwise infinite
     // wait by one 16-kHz AFE frame so callback detachment can finish.
     const uint32_t frame_ms = static_cast<uint32_t>(std::max(1, this->feed_chunksize_) + 15) / 16;
@@ -425,13 +428,18 @@ void EspAfe::flush_pipeline_before_stop_() {
   if (this->feed_input_ring_ == nullptr || this->feed_chunksize_ <= 0 || this->total_channels_ <= 0) {
     return;
   }
-  // Wake a blocked reader so callback detachment need not wait for its timeout.
-  // Input is discarded once processing is inactive or the drain has begun.
+  // process() is quiescent. A NOSPLIT reader cannot see a later reservation
+  // until the partial one ahead of it is complete. Reuse that slot to wake it.
   const size_t bytes = static_cast<size_t>(this->feed_chunksize_) * this->total_channels_ * sizeof(int16_t);
-  void *slot = this->acquire_gmf_feed_slot_(bytes, 0);
+  void *slot = this->staged_feed_slot_;
+  if (slot == nullptr)
+    slot = this->acquire_gmf_feed_slot_(bytes, 0);
   if (slot != nullptr) {
     memset(slot, 0, bytes);
-    this->commit_gmf_feed_slot_(slot);
+    if (this->commit_gmf_feed_slot_(slot)) {
+      this->staged_feed_slot_ = nullptr;
+      this->staged_input_samples_ = 0;
+    }
   }
 }
 

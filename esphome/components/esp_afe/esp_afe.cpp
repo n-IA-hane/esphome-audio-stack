@@ -849,6 +849,7 @@ bool EspAfe::start_pipeline_() {
   this->post_ns_.reset();
 #endif
   // Installing the read callback resumes the manager, so install output first.
+  this->afe_pipeline_paused_ = false;
   if (esp_gmf_afe_manager_set_result_cb(this->afe_manager_, &EspAfe::manager_result_cb_, this) != ESP_GMF_ERR_OK) {
     return false;
   }
@@ -857,7 +858,6 @@ bool EspAfe::start_pipeline_() {
     return false;
   }
   this->afe_pipeline_running_ = true;
-  this->afe_pipeline_paused_ = false;
   return true;
 }
 
@@ -866,6 +866,8 @@ bool EspAfe::pause_pipeline_() {
     if (esp_gmf_afe_manager_suspend(this->afe_manager_, true) != ESP_GMF_ERR_OK) {
       return false;
     }
+    // GMF has cleared its run bit. Only a read already in flight can finish.
+    this->afe_pipeline_paused_ = true;
     this->flush_pipeline_before_stop_();
     // These setters wait for any in-flight callback before clearing its context.
     const esp_gmf_err_t read_ret = esp_gmf_afe_manager_set_read_cb(this->afe_manager_, nullptr, nullptr);
@@ -880,7 +882,6 @@ bool EspAfe::pause_pipeline_() {
   this->wake_session_.fetch_add(1, std::memory_order_release);
 #endif
   this->afe_pipeline_running_ = false;
-  this->afe_pipeline_paused_ = true;
   return true;
 }
 

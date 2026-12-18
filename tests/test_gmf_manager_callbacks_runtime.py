@@ -28,13 +28,14 @@ def test_manager_result_delivers_pcm_without_an_input_job(tmp_path):
 #include <cstdint>
 #include <cstring>
 #include <vector>
-constexpr int ESP_OK=0,ESP_FAIL=-1,ESP_GMF_IO_OK=0,VAD_SPEECH=1;
+constexpr int ESP_OK=0,ESP_FAIL=-1,ESP_GMF_IO_OK=0,ESP_GMF_IO_ABORT=-2,VAD_SPEECH=1;
 struct esp_gmf_payload_t{uint8_t*buf;uint32_t buf_length;uint32_t valid_size;};
 struct afe_fetch_result_t{int16_t*data;int data_size;int vad_state;int ret_value=ESP_OK;};
 struct EspAfe{
  std::atomic<uint32_t> processing_request_{1},manager_epoch_{0};
  // ADMISSION_HELPER
  std::atomic<bool>processing_active_{true},drain_request_{false},vad_enabled_{true},voice_present_{false};
+ std::atomic<bool>afe_pipeline_paused_{false};
  int input_result=0;std::vector<uint8_t>output;
  int gmf_input_acquire_(esp_gmf_payload_t*p,uint32_t n,int){
   if(input_result)return input_result;memset(p->buf,42,n);p->valid_size=n;return 0;
@@ -60,6 +61,11 @@ int main(){
  EspAfe::manager_result_cb_(nullptr,&afe);r.data=nullptr;EspAfe::manager_result_cb_(&r,&afe);assert(afe.output.size()==2*sizeof(pcm));
  uint8_t input[12]{};assert(EspAfe::manager_read_cb_(input,sizeof(input),&afe,1)==12);for(auto b:input)assert(b==42);
  afe.input_result=-2;assert(EspAfe::manager_read_cb_(input,sizeof(input),&afe,1)==0);
+ afe.afe_pipeline_paused_=true;
+ assert(EspAfe::manager_read_cb_(input,sizeof(input),&afe,1)==12);
+ for(auto b:input)assert(b==0);
+ afe.input_result=-3;assert(EspAfe::manager_read_cb_(input,sizeof(input),&afe,1)==0);
+ afe.input_result=-1;assert(EspAfe::manager_read_cb_(input,sizeof(input),&afe,1)==0);
  assert(EspAfe::manager_read_cb_(nullptr,12,&afe,1)==0);
 }
 """

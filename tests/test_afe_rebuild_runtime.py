@@ -32,6 +32,7 @@ def rebuild_source():
         "bool EspAfe::start_pipeline_(",
         "bool EspAfe::pause_pipeline_(",
         "void EspAfe::stop_pipeline_(",
+        "void EspAfe::flush_pipeline_before_stop_(",
         "void EspAfe::drain_feed_input_ring_(",
         "void *EspAfe::acquire_gmf_feed_slot_(",
         "bool EspAfe::commit_gmf_feed_slot_(",
@@ -170,7 +171,13 @@ int main(int argc,char**argv){
  };
  process(0);assert(afe.staged_feed_slot_&&afe.staged_input_samples_==4&&afe.feed_input_ring_->bytes==0);
  if(argv[2][0]=='1'){
-  afe.processing_active_=false;afe.stop_pipeline_();
+  afe.processing_active_=false;
+  // The reader must be able to finish before the manager waits for its callback lock.
+  afe.flush_pipeline_before_stop_();
+  assert(!afe.staged_feed_slot_ && !afe.staged_input_samples_);
+  assert(afe.feed_input_ring_->bytes==8*3*sizeof(int16_t)&&!afe.feed_input_ring_->pending);
+  for(unsigned i=0;i<afe.feed_input_ring_->bytes;++i)assert(afe.feed_input_ring_->data[i]==0);
+  afe.stop_pipeline_();
   assert(!afe.staged_feed_slot_&&afe.staged_input_samples_==0&&afe.feed_input_ring_->bytes==0);
   afe.processing_active_=true;assert(afe.start_pipeline_());
   for(auto&v:first)v+=300;for(auto&v:second)v-=100;
