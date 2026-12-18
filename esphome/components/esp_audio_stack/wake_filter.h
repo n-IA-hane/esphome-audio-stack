@@ -49,6 +49,9 @@ class WakeFilter
     reset();
     std::memcpy(weights_, profile.weights, sizeof(weights_));
     residual_->set_leakage(profile.residual);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
+    residual_->mask.select_profile(profile.checksum);
+#endif
     gain_ = profile.gain;
     reference_gain_ = profile.reference_gain;
     balance_ = profile.balance;
@@ -69,6 +72,13 @@ class WakeFilter
   }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
   void set_residual_profile(const float *leakage) { residual_ = WakeResidual::create(leakage); }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
+  WakeBandMask &playback_model() { return residual_->mask; }
+  void set_playback_model(uint32_t checksum, float floor, const int8_t *w1, const float *b1, const float *s1,
+                          const int8_t *w2, const float *b2, const float *s2) {
+    if (residual_ != nullptr) residual_->mask.configure(checksum, floor, {w1, b1, s1, w2, b2, s2});
+  }
+#endif
   void set_output_limit(float limit) {
 #if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
     presence_.set_limit(limit);
@@ -203,7 +213,7 @@ class WakeFilter
           output_[base + j] = static_cast<int16_t>(std::clamp(tmp_[j] * 4.f, -32768.f, 32767.f));
     }
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
-    if (residual_ && !residual_->render(b, output_)) return fail_();
+    if (residual_ && !residual_->render(b, output_, ref)) return fail_();
 #endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_TIMING
     const uint32_t elapsed = esp_timer_get_time() - start_us;

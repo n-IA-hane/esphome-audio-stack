@@ -66,6 +66,8 @@ def _reject_child_audio_overrides(config):
 
 WAKE_FILTER = "wake_filter"
 WAKE_CHANNELS = "wake_channels"
+PLAYBACK_MODEL = "playback_model"
+_MODEL_DATA = "esp_audio_stack.wake_mask"
 WakeFilter = esp_audio_stack_ns.class_("WakeFilter")
 WakeChannels = esp_audio_stack_ns.class_("WakeChannels")
 
@@ -148,6 +150,7 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
         cv.Optional("max_gain", default=1): cv.int_range(min=1, max=32),
         cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
         cv.Required("calibration"): cv.Any(cv.one_of("automatic"), _PROFILE_SCHEMA),
+        cv.Optional(PLAYBACK_MODEL): cv.file_,
         cv.Optional("initial_profile"): _PROFILE_SCHEMA,
         cv.Optional("speaker"): cv.use_id(speaker.Speaker),
         cv.Optional("can_calibrate"): cv.returning_lambda,
@@ -158,6 +161,14 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
 def _validate_wake_filter(config, full):
     profile = config[WAKE_FILTER]
     auto = profile["calibration"] == "automatic"
+    if PLAYBACK_MODEL in profile:
+        if not auto or get_esp32_variant() != VARIANT_ESP32S3 or config[audio.CONF_MAX_SAMPLE_RATE] != 16000:
+            raise cv.Invalid("playback_model requires ESP32-S3, automatic calibration and 16 kHz microphone output")
+        from .playback_model import load_playback_model
+
+        # Keep the validated snapshot out of the config dump and use the exact
+        # same bytes for generation even if the local file changes afterwards.
+        CORE.data[_MODEL_DATA] = load_playback_model(profile[PLAYBACK_MODEL])
     cal = profile.get("initial_profile") if auto else profile["calibration"]
     if auto:
         if "speaker" not in profile or "can_calibrate" not in profile:
@@ -333,6 +344,19 @@ async def to_code(config):
                 else cg.nullptr
             )
             cg.add(filt.set_residual_profile(spectrum))
+            if PLAYBACK_MODEL in profile:
+                from .playback_model import ARRAY_LENGTHS
+
+                cg.add_define("USE_ESP_AUDIO_STACK_WAKE_MASK")
+                if "micro_wake_word" not in CORE.config:
+                    add_idf_component(name="espressif/esp-nn", ref="1.5.0")
+                model = CORE.data[_MODEL_DATA]
+                arrays = []
+                for name in ARRAY_LENGTHS:
+                    ctype = cg.int8 if name in ("w1", "w2") else cg.float_
+                    array_id = cg.unique_global_id(f"wake_mask_{name}", ctype)
+                    arrays.append(cg.progmem_array(array_id, model[name], align=16))
+                cg.add(filt.set_playback_model(model["checksum"], model["floor"], *arrays))
             cg.add(filt.set_output_limit(profile["max_gain"]))
         if auto or "mic_balance" in cal:
             cg.add_define("USE_ESP_AUDIO_STACK_WAKE_TRACKING")

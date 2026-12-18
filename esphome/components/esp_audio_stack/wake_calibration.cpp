@@ -102,6 +102,16 @@ void WakeCalibration::setup_calibration(WakeFilter &filter) {
       status_ = "Saved profile";
     }
   }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
+  auto &model = filter.playback_model();
+  if (model.prepare()) {
+    ESP_LOGI(CAL_TAG, "Playback model matches saved calibration (%s)", WakeBandMask::Kernel::HAS_S3_MAC ? "ESP-NN" : "scalar");
+  } else if (model.matched()) {
+    ESP_LOGW(CAL_TAG, "Playback model inactive: insufficient PSRAM");
+  } else {
+    ESP_LOGW(CAL_TAG, "Playback model inactive: no matching calibration");
+  }
+#endif
 }
 
 void WakeCalibration::start_calibration() {
@@ -254,6 +264,9 @@ bool WakeCalibration::save_() {
   if (!dest.load(exchange_) || !exchange_->valid(layout_) || std::memcmp(&p, exchange_, sizeof(p)) != 0) return false;
   slot_ ^= 1;
   sequence_ = p.sequence;
+#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
+  ESP_LOGI(CAL_TAG, "New calibration saved. Use a playback model for this profile");
+#endif
   pending_.store(exchange_);
   return true;
 }

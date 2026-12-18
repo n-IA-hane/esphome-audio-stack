@@ -197,6 +197,77 @@ Call `id(wake_dsp).start_calibration()` or
 `is_calibrating()`, `calibration_progress()` and `calibration_status()` on
 the same object. The package above supplies these controls for you.
 
+### Optional playback model on ESP32-S3
+
+If a loud podcast masks your wake word, a model trained for your device can
+help the wake microphone separate nearby speech from the speaker. It works
+before Micro Wake Word and uses the same model for every wake word. The
+speaker, calls and Assist keep their existing audio paths.
+
+**This experiment requires a local model file matched to a saved
+calibration.** The calibration button measures the acoustic path. Training
+a model is a separate offline step. This repository ships the inference
+code only. Leave `playback_model` unset for ordinary calibration.
+
+To attach a model you already have, put its JSON file next to the device
+YAML. For a package that already declares the wake microphone as `mic_focus`,
+extend that microphone once.
+
+```yaml
+microphone:
+  - id: !extend mic_focus
+    wake_filter:
+      playback_model: playback-model.json
+```
+
+This requires `calibration: automatic`, two physical microphones, a playback
+reference and a 16 kHz microphone output. The signal path uses 31 frequency
+bands from the calibrated residual, the second microphone and the electrical
+reference. Every 8 ms during playback it estimates which bands still contain
+speaker sound and attenuates them before the detector sees the audio. The
+model leaves the wake-word thresholds unchanged.
+
+The calibration checksum binds the model to the saved profile, including
+its sequence number. Check the boot log for **Playback model matches saved
+calibration**. A gain mismatch bypasses the calibrated path as usual. Saving
+a new calibration returns the device to the standard calibrated filter
+until you build with a model for the new profile. If the optional PSRAM
+allocation fails the standard filter remains available.
+
+The model adds 13,784 bytes of parameters in flash, a small amount of code
+and about 7 KiB of PSRAM allocated once during setup. It shares the FFT
+plan and uses the ESP-NN dot product on S3. Omitting `playback_model`
+excludes its tables, inference code and working memory.
+
+<details>
+<summary>Model file format for developers</summary>
+
+The JSON object uses the following fields. Matrices are flat, row-major
+arrays. The first layer reads 372 inputs and computes 32 ReLU activations.
+The second layer produces 31 logits, followed by a sigmoid and interpolation
+between adjacent bands. The full input order and FFT bin edges are in
+[the mask implementation](../esphome/components/esp_audio_stack/wake_band_mask.h).
+
+| Field | Value |
+|---|---|
+| `format` | `wake-band-mask-v1` |
+| `checksum` | Unsigned 32-bit checksum of the device's current `WakeProfile` |
+| `floor` | Minimum amplitude multiplier, fixed at 0.08 for this format |
+| `w1` | 32 rows of 372 signed bytes, each followed by 12 zero padding bytes |
+| `b1`, `s1` | 32 float32 biases and 32 positive scales |
+| `w2` | 31 rows of 32 signed bytes |
+| `b2`, `s2` | 31 float32 biases and 31 positive scales |
+
+The inputs are three log-power spectra, their one-hop differences and the
+three-hop and seven-hop differences for each spectrum. The input multiplier
+is 8. The first 93 codes have an offset of -128. Fold feature normalization
+and the offset into the exported parameters. The hidden output multiplier
+is computed from the peak activation of each hop. See the
+[quantized kernel](../esphome/components/esp_audio_stack/wake_mask_kernel.h)
+for the arithmetic.
+
+</details>
+
 ### Memory and timing
 
 Audio Stack converts the physical inputs once and reuses the listening
