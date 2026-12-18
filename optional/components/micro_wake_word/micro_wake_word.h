@@ -157,10 +157,7 @@ class MicroWakeWord final : public Component
   ChannelFrontend channels_;
   uint8_t input_channels_{1};
   bool primary_only_{false};
-#ifdef USE_MWW_INPUT_PHASES
-  std::array<int8_t, 2 * PREPROCESSOR_FEATURE_SIZE> previous_features_{};
-  bool have_previous_{false};
-#else
+#ifndef USE_MWW_FREQUENCY_VIEW
   RAMUniquePtr<ChannelHistory[]> histories_;
 #endif
 #ifdef USE_MICRO_WAKE_WORD_VAD

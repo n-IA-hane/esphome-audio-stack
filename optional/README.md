@@ -43,24 +43,37 @@ processed microphone together. The same calibration works for every word.
 After two seconds of identical audio the detector shares the primary
 history. It splits the histories again on the first different samples.
 
-### Try different timing during playback
+### Give the same wake word a second chance during playback
 
-With the same calibrated microphone, set `multichannel: timing` to test
-different alignments of the filtered signal. Some models group three
-10 ms feature slices into a prediction. A syllable that lands on the
-boundary of a group can be easier to recognize one slice later.
+With a calibrated `mic_focus`, change one setting in the example above.
 
-The original prediction stays on time. The detector reuses the same
-spectrogram and keeps up to two shifted histories, depending on the
-model's input stride. A stride of one needs only one history. The ordinary
-stream indicates when the filter is active. Only the filtered signal
-is classified in this mode.
+```yaml
+micro_wake_word:
+  multichannel: frequency
+```
 
-Try both quiet speech and interruptions over loud playback. On one
-Waveshare S3 Box V2 the extra alignments improved recognition at one
-volume and missed more words at another. Keep the original thresholds
-when comparing. Timing mode requires a wake filter and is separate from
-the optional Micro Wake Word VAD model. The AFE's own VAD can stay active.
+While the speaker is playing, Micro Wake Word checks the original filtered
+voice first. It also checks a copy of the same 40 frequency bands with the
+voice shifted lower. Both checks use your existing model, sensitivity and
+detection window. Either can wake Assist. Both share the cooldown so one
+word produces one event.
+
+The second check reuses the first spectrogram. It needs extra model history
+and inference time during playback. After two seconds of identical input,
+only the original check runs. An optional Micro Wake Word VAD evaluates the
+original signal once and gates both checks. Your calls, voice commands and
+speaker audio stay unchanged.
+
+Keep the spatial filter calibrated. It reduces the speaker sound at the
+microphones. The frequency option gives the recognizer another way to
+interpret the voice that remains. Neither can recover speech lost to
+microphone clipping.
+
+For a quick comparison, play the same podcast passage twice. Use the same
+volume, distance, model and sensitivity. Compare your regular microphone
+setup with `multichannel: frequency`, then play the passage without speaking
+to check for accidental wakes. Repeat with another voice before choosing a
+setting for the whole household.
 
 ## Use the separated outputs of a dual microphone AFE
 
@@ -105,8 +118,8 @@ Audio Stack.
   Each signal keeps its own overlapping audio, noise estimate, model state
   and scores. The FFT workspace is shared. A detection cools down every
   signal for that word.
-- The C++ callback reports the winning zero-based `channel`. In timing
-  mode that field is the offset in feature steps. The regular YAML
+- The C++ callback reports the winning zero-based `channel`. In frequency
+  mode, 0 identifies the original and 1 the shifted spectrum. The regular YAML
   trigger still receives the original `wake_word` string.
 - Use models with the same feature step in one frontend, including the VAD.
   Older V1 manifests use 20 ms. Most current V2 models use 10 ms.

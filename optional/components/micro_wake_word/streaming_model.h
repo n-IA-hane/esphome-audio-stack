@@ -31,7 +31,7 @@ struct DetectionEvent {
   uint8_t probability_cutoff{0};
   bool blocked_by_vad = false;
 #ifdef USE_MWW_MULTICHANNEL
-  uint8_t channel{0};  // Zero-based input index or feature offset in timing mode.
+  uint8_t channel{0};  // Zero-based input index or frequency view.
 #endif
 };
 
@@ -67,7 +67,6 @@ class StreamingModel {
     this->bank_.reset();
     this->requested_channels_ = 0;
   }
-  size_t feature_stride() const { return this->loaded_ ? this->interpreter_->input(0)->dims->data[1] : 0; }
 #endif
 
   /// @brief Sets all recent_streaming_probabilities to 0 and resets the ignore window count

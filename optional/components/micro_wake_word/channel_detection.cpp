@@ -10,9 +10,6 @@ namespace esphome::micro_wake_word {
 void MicroWakeWord::reset_channels_() {
   FrontendReset(&this->frontend_state_);
   this->channels_.reset();
-#ifdef USE_MWW_INPUT_PHASES
-  this->have_previous_ = false;
-#endif
   for (auto *model : this->wake_word_models_)
     model->reset_multichannel();
 #ifdef USE_MICRO_WAKE_WORD_VAD
@@ -26,7 +23,7 @@ bool MicroWakeWord::process_channels_(const int16_t *samples, size_t frames, siz
   int8_t features[ChannelFrontend::MAX_INPUTS * PREPROCESSOR_FEATURE_SIZE];
   bool ready;
   ChannelHistory *history = nullptr;
-#ifndef USE_MWW_INPUT_PHASES
+#ifndef USE_MWW_FREQUENCY_VIEW
   if (!this->primary_only_)
     history = this->histories_.get();
 #endif
@@ -35,17 +32,18 @@ bool MicroWakeWord::process_channels_(const int16_t *samples, size_t frames, siz
     return false;
   if (!ready)
     return true;
-#ifdef USE_MWW_INPUT_PHASES
-  if (this->input_channels_ == 2 && !this->primary_only_) {
-    // Evaluate different stride alignments of one signal. The normal
-    // alignment is always ready immediately, even during startup.
-    auto *first = features + PREPROCESSOR_FEATURE_SIZE;
-    auto *second = first + PREPROCESSOR_FEATURE_SIZE;
-    std::copy_n(this->have_previous_ ? this->previous_features_.data() : features, PREPROCESSOR_FEATURE_SIZE, first);
-    std::copy_n(this->have_previous_ ? this->previous_features_.data() + PREPROCESSOR_FEATURE_SIZE : features,
-                PREPROCESSOR_FEATURE_SIZE, second);
-    std::copy_n(features, 2 * PREPROCESSOR_FEATURE_SIZE, this->previous_features_.data());
-    this->have_previous_ = true;
+#ifdef USE_MWW_FREQUENCY_VIEW
+  if (!this->primary_only_ && !this->channels_.shared()) {
+    // Estimate a second pronunciation without resampling PCM or running a second FFT.
+    // Map each Mel center f to the nearest band at f / 0.8, clamped to the last band.
+    // The test derives every index independently from the frontend frequencies.
+    static constexpr uint8_t BANDS[] = {
+        1,  2,  3,  4,  6,  7,  8,  9,  10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22,
+        23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 38, 39, 39, 39, 39, 39,
+    };
+    static_assert(sizeof(BANDS) == PREPROCESSOR_FEATURE_SIZE);
+    for (size_t i = 0; i < PREPROCESSOR_FEATURE_SIZE; ++i)
+      features[PREPROCESSOR_FEATURE_SIZE + i] = features[BANDS[i]];
   }
 #endif
   return this->classify_channels_(features, this->channels_.shared());
@@ -75,8 +73,14 @@ bool MicroWakeWord::classify_channels_(const int8_t *features, bool shared) {
   DetectionEvent events[ChannelFrontend::MAX_INPUTS]{};
   bool fresh[ChannelFrontend::MAX_INPUTS]{};
 #ifdef USE_MICRO_WAKE_WORD_VAD
-  const uint8_t active = shared ? 1 : count;
-  if (!this->vad_model_->perform_streaming_inference_multi(features, count, fresh, events, shared))
+#ifdef USE_MWW_FREQUENCY_VIEW
+  // Both views are the same utterance. Run VAD once on the unmodified signal.
+  constexpr uint8_t vad_inputs = 1;
+#else
+  const uint8_t vad_inputs = count;
+#endif
+  const uint8_t active = shared ? 1 : vad_inputs;
+  if (!this->vad_model_->perform_streaming_inference_multi(features, vad_inputs, fresh, events, shared))
     return false;
   const bool gated = this->vad_model_->is_enabled();
   bool speech = false;
@@ -87,22 +91,17 @@ bool MicroWakeWord::classify_channels_(const int8_t *features, bool shared) {
       this->voice_[i] = events[i].detected;
     speech |= this->voice_[i];
   }
-  if (shared)
+  if (active == 1)
     std::fill_n(this->voice_ + 1, count - 1, this->voice_[0]);
   this->vad_state_ = !gated || speech;
 #endif
   for (auto *model : this->wake_word_models_) {
-    uint8_t inputs = count;
-#ifdef USE_MWW_INPUT_PHASES
-    if (count == 2)
-      inputs = std::clamp<size_t>(model->feature_stride(), 1, ChannelFrontend::MAX_INPUTS);
-#endif
-    if (!model->perform_streaming_inference_multi(features, inputs, fresh, events, shared))
+    if (!model->perform_streaming_inference_multi(features, count, fresh, events, shared))
       return false;
     // Keep each model's threshold and VAD decision on the signal that produced it.
     // Cool down all its channels together so a delayed echo cannot trigger Assist twice.
     DetectionEvent *winner = nullptr;
-    for (uint8_t i = 0; i < (shared ? 1 : inputs); ++i) {
+    for (uint8_t i = 0; i < (shared ? 1 : count); ++i) {
       if (!fresh[i] || !events[i].detected)
         continue;
 #ifdef USE_MICRO_WAKE_WORD_VAD

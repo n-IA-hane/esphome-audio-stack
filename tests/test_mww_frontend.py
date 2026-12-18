@@ -51,7 +51,7 @@ def test_multichannel_frontend(tmp_path):
     )
     for label, runner in (
         ("normal", HARNESS),
-        ("timing", TIMING.replace("// PROCESS", process)),
+        ("frequency", FREQUENCY.replace("// PROCESS", process)),
     ):
         (tmp_path / "check.cpp").write_text(
             runner.replace("// CONFIG", init).replace("// GENERATE", body)
@@ -77,6 +77,7 @@ HARNESS = r"""
 #define USE_MWW_MULTICHANNEL
 #define USE_ESP32
 #include "channel_frontend.h"
+#include <cmath>
 #include <frontend_util.h>
 #include <cassert>
 #include <random>
@@ -150,11 +151,12 @@ int main() {
 }
 """
 
-TIMING = r"""
+FREQUENCY = r"""
 #define USE_MWW_MULTICHANNEL
-#define USE_MWW_INPUT_PHASES
+#define USE_MWW_FREQUENCY_VIEW
 #define USE_ESP32
 #include "channel_frontend.h"
+#include <cmath>
 #include <frontend_util.h>
 #include <cassert>
 #include <random>
@@ -165,9 +167,8 @@ using std::clamp;
 size_t transforms{};
 struct MicroWakeWord {
   static constexpr size_t width = PREPROCESSOR_FEATURE_SIZE;
-  bool have_previous_{false},primary_only_{false};
+  bool primary_only_{false};
   uint8_t input_channels_{2};
-  std::array<int8_t,width*2> previous_features_{};
   FrontendState frontend_state_{};
   ChannelFrontend channels_;
   std::vector<std::array<int8_t,width>> reference;
@@ -180,8 +181,15 @@ struct MicroWakeWord {
   bool classify_channels_(const int8_t *f,bool shared){
     const size_t n=reference.size();
     assert(!shared);
-    for(unsigned lane=0;lane<3;++lane)
-      assert(!memcmp(f+lane*width,reference[n>lane?n-1-lane:0].data(),width));
+    assert(n && !memcmp(f,reference.back().data(),width));
+    const double lo=std::log1p(FILTERBANK_LOWER_BAND_LIMIT/700.);
+    const double hi=std::log1p(FILTERBANK_UPPER_BAND_LIMIT/700.);
+    const double step=(hi-lo)/(width+1);
+    for(size_t i=0;i<width;++i){
+      double hz=700*std::expm1(lo+(i+1)*step);
+      auto index=std::lround((std::log1p(hz/(700*.80))-lo)/step)-1;
+      assert(f[width+i]==reference.back()[std::clamp<long>(index,0,width-1)]);
+    }
     return true;
   }
 };

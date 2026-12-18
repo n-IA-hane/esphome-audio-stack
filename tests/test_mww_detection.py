@@ -23,15 +23,15 @@ def test_one_detection_and_same_channel_vad(tmp_path):
     subprocess.run([exe], cwd=tmp_path, check=True, timeout=5)
 
 
-def test_shifted_features_only_for_a_strided_pair(tmp_path):
+def test_frequency_views_share_the_primary_vad(tmp_path):
     source = (FORK / "channel_detection.cpp").read_text()
-    unit = tmp_path / "alignment.cpp"
+    unit = tmp_path / "frequency.cpp"
     unit.write_text(
-        HARNESS.replace("#define USE_MICRO_WAKE_WORD_VAD", "#define USE_MWW_INPUT_PHASES")
+        "#define USE_MWW_FREQUENCY_VIEW\n" + HARNESS
         + method(source, "bool MicroWakeWord::classify_channels_(")
-        + ALIGNMENTS
+        + FREQUENCY
     )
-    exe = tmp_path / "alignment"
+    exe = tmp_path / "frequency"
     subprocess.run(
         ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", unit, "-o", exe],
         check=True,
@@ -59,8 +59,7 @@ struct Model {
   unsigned lanes{3}, resets{};
   bool prepared{true};
   unsigned releases{};
-  unsigned stride{1};
-  unsigned feature_stride() const { return stride; }
+  unsigned inputs{};
   bool prepare_primary() const { return prepared; }
   void release_channels() { ++releases; }
   bool is_enabled() const { return active; }
@@ -68,6 +67,7 @@ struct Model {
   void reset_all_probabilities() { ++resets; }
   bool perform_streaming_inference_multi(const int8_t*, unsigned n, bool* issued,
                                          DetectionEvent* events, bool shared) {
+    inputs=n;
     for(unsigned i=0;i<n;++i) {
       issued[i]=active && fresh && i<lanes && (!shared || !i);
       if(issued[i])events[i]=outputs[i];
@@ -146,23 +146,26 @@ int main() {
 }
 """
 
-ALIGNMENTS = r"""
+FREQUENCY = r"""
 int main() {
   Queue q;
-  Model one, many;
+  Model vad, model;
   MicroWakeWord m;
   m.detection_queue_=&q;
   m.input_channels_=2;
-  m.wake_word_models_={&one,&many};
-  many.stride=3;
-  one.outputs[2]={true,247};
-  many.outputs[2]={true,231};
+  m.wake_word_models_={&model};
+  m.vad_model_=&vad;
+  vad.outputs[1]={true,255};
+  model.outputs[1]={true,231};
+  assert(m.classify_channels_(nullptr,false));
+  assert(q.heard.empty() && vad.inputs==1 && model.inputs==2);
+  vad.outputs[0]={true,255};
   assert(m.classify_channels_(nullptr,true));
   assert(q.heard.empty());
   assert(m.classify_channels_(nullptr,false));
-  assert(q.heard.size()==1 && q.channel==2 && !one.resets && many.resets==1);
+  assert(q.heard.size()==1 && q.channel==1 && model.resets==1);
   m.primary_only_=true;
   assert(m.classify_channels_(nullptr,false));
-  assert(q.heard.size()==1);
+  assert(q.heard.size()==1 && vad.inputs==1 && model.inputs==1);
 }
 """

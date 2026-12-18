@@ -59,14 +59,14 @@ class ChannelFrontend {
     const size_t count = std::min({frames, CHUNK, primary.window.size - primary.window.input_used});
     const bool ready = count + primary.window.input_used == primary.window.size;
     int16_t block[CHUNK];
-#ifdef USE_MWW_INPUT_PHASES
+#ifdef USE_MWW_FREQUENCY_VIEW
     // The second channel indicates when the filter delivers different PCM.
-    // Timing alignments share the entire frontend, including the noise estimate.
-    constexpr bool timing = true;
+    // Reuse the primary spectrogram and its noise estimate for both views.
+    constexpr bool single_transform = true;
 #else
-    constexpr bool timing = false;
+    constexpr bool single_transform = false;
 #endif
-    if (timing || history != nullptr) {
+    if (single_transform || history != nullptr) {
       // The calibrated microphone forwards the normal stream between playbacks.
       // Exit sharing on the very first differing sample, including partial windows.
       bool same = true;
@@ -77,7 +77,7 @@ class ChannelFrontend {
       if (!same) {
         this->equal_frames_ = 0;
         if (this->shared_) {
-          if (!timing) {
+          if (!single_transform) {
             for (uint8_t i = 1; i < channels; ++i)
               history[i - 1].copy_primary(primary);
           }
@@ -93,7 +93,7 @@ class ChannelFrontend {
     } else {
       this->shared_ = true;
     }
-    const bool primary_transform_only = this->shared_ || timing;
+    const bool primary_transform_only = this->shared_ || single_transform;
     for (int c = primary_transform_only ? 0 : channels - 1; c >= 0; --c) {
       for (size_t i = 0; i < count; ++i)
         block[i] = input[i * channels + c];
