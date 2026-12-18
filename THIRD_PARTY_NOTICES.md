@@ -2,6 +2,13 @@
 
 Project code in this repository is MIT-licensed unless a file states otherwise.
 
+The [optional Micro Wake Word fork](optional/README.md) derives from
+[ESPHome](https://github.com/esphome/esphome/tree/96ac1ea5ace2297abaa705608b70e30861b324ae/esphome/components/micro_wake_word).
+Its runtime and headers follow ESPHome's GPLv3 license, and its Python
+configuration code follows the MIT license. See [optional/LICENSE](optional/LICENSE).
+Model authors retain their respective copyrights. The fork uses model
+files supplied by the user or fetched by ESPHome.
+
 ESPHome firmware builds resolve most Espressif dependencies through the IDF
 Component Manager when the corresponding YAML feature is used:
 

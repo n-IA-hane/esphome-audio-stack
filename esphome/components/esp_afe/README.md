@@ -86,6 +86,13 @@ route tells the AFE which separated voice to follow. With WakeNet disabled, ESP-
 Separated voices can exchange output positions during playback. A fixed
 output index is unreliable for tracking a speaker.
 
+The [optional multichannel Micro Wake Word fork](../../../optional/README.md)
+can evaluate all three processed signals from a dual-input AFE. Set
+`wake_channels.source` on a separate wake microphone. The ordinary microphone
+continues to deliver the selected mono signal. This is a way to test signal
+selection, with no requirement to enable WakeNet. The separated signals
+can contain more playback leakage than a calibrated wake filter.
+
 This component sets `vad_model_name` to `nullptr`, which selects WebRTC VAD.
 Enabling `vad_enable_channel_trigger` does not install a VADNet model.
 [Check output selection](../../../docs/AUDIO_TUNING.md#compare-bss-output-selection-offline)

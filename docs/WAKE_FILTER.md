@@ -80,6 +80,12 @@ same Audio Stack. Use one of the following combinations.
 | `esp_afe` | `average` | Both microphones averaged before mono AFE. The reference stays separate. |
 
 All four layouts keep both microphone planes available to the wake filter.
+The [optional multichannel detector](../optional/README.md) can evaluate
+the calibrated output and the ordinary processed signal on the same audio
+clock. You calibrate the device once and can then change wake words without
+retraining the filter. Recalibrate when the playback path, microphone
+gain or acoustic arrangement changes.
+
 The calibrated filter operates on those separate inputs during playback.
 When the filter is inactive, the wake listener receives the ordinary
 processed output. Only a custom dual-input AFE needs SE/BSS.
