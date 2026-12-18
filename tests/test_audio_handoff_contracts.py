@@ -279,14 +279,15 @@ struct Converter {
 struct ESPAudioStack {
  void *tx_handle_=this;Ring ring,reference_ring;Ring *speaker_buffer_=&ring,*aec_ref_ring_buffer_=&reference_ring;
  int16_t saved[4]{};int16_t *direct_aec_ref_=saved;bool direct_aec_ref_valid_=false;
+ std::atomic<uint32_t> tx_owner_pending_{0},tx_playback_generation_{0};
  std::atomic<bool> has_i2s_error_{false},audio_stack_running_{true};
  void set_i2s_error_(bool error){has_i2s_error_=error;}
  void notify_speaker_writers_(){}
- Converter play_ref_rate_converter_;std::vector<int16_t> wire;bool write_ok=true;
+ Converter play_ref_rate_converter_;std::vector<int16_t> wire;bool write_ok=true,format_ok=true;
  void fail_audio_session_(const char*){has_i2s_error_=true;audio_stack_running_=false;}
  void process_tx_path_(AudioTaskCtx&);void process_tx_clock_only_(AudioTaskCtx&);
  void fill_mono_aec_reference_(AudioTaskCtx&);
- bool format_tx_frame_(AudioTaskCtx &ctx,void **data,size_t *n){*data=ctx.spk_buffer;*n=ctx.speaker_frame_bytes;return true;}
+ bool format_tx_frame_(AudioTaskCtx &ctx,void **data,size_t *n){*data=ctx.spk_buffer;*n=ctx.speaker_frame_bytes;return format_ok;}
  bool write_tx_dma_blocks_(AudioTaskCtx&,void *data,size_t n,size_t){
   if(!write_ok)return false;auto *p=static_cast<int16_t*>(data);
   if(p)wire.assign(p,p+n/2);else wire.assign(n/2,0);return true;
@@ -324,7 +325,12 @@ struct ESPAudioStack {
  // Post-volume reference is saved once, only after successful TX admission.
  c.hot_output_volume_q31=1<<30;s.ring.pending.assign(c.bus_frame_size,1000);
  s.process_tx_path_(c);s.fill_mono_aec_reference_(c);for(auto v:reference)assert(v==500);
+ assert(s.tx_owner_pending_==0);
  s.write_ok=false;s.ring.pending.assign(c.bus_frame_size,2000);s.process_tx_path_(c);
+ assert(s.tx_owner_pending_==0);
+ assert(!s.direct_aec_ref_valid_);s.fill_mono_aec_reference_(c);for(auto v:reference)assert(v==0);
+ s.write_ok=true;s.format_ok=false;s.ring.pending.assign(c.bus_frame_size,2000);s.process_tx_path_(c);
+ assert(s.tx_owner_pending_==0&&s.has_i2s_error_&&!s.audio_stack_running_);
  assert(!s.direct_aec_ref_valid_);s.fill_mono_aec_reference_(c);for(auto v:reference)assert(v==0);
 }
 """

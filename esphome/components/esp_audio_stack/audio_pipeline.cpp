@@ -820,12 +820,7 @@ void ESPAudioStack::audio_session_() {
     if (ctx.clock_only_tx) {
       this->process_tx_clock_only_(ctx);
     } else if (ctx.need_tx_audio) {
-      // Cover the last ring read until all of its real DMA blocks are owned.
-      const uint32_t generation = this->tx_playback_generation_.load(std::memory_order_acquire);
-      this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
       this->process_tx_path_(ctx);
-      if (generation == this->tx_playback_generation_.load(std::memory_order_acquire))
-        this->tx_owner_pending_.fetch_sub(1, std::memory_order_release);
     }
     if (ctx.need_rx_processing && refill_first && this->audio_stack_running_.load(std::memory_order_relaxed))
       this->process_aec_and_callbacks_(ctx);
@@ -1858,7 +1853,15 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
   if (!this->tx_handle_)
     return;
 
+  // Protect the handoff from the ring to the real DMA records. A reset during
+  // completion dispatch retires all pending credits from the old generation.
+  const uint32_t generation = this->tx_playback_generation_.load(std::memory_order_acquire);
+  const auto release_read = [this, generation]() {
+    if (generation == this->tx_playback_generation_.load(std::memory_order_acquire))
+      this->tx_owner_pending_.fetch_sub(1, std::memory_order_release);
+  };
   if (ctx.speaker_running && !ctx.speaker_paused) {
+    this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
     ctx.speaker_got = this->speaker_buffer_->read((void *) ctx.spk_buffer, ctx.speaker_frame_bytes, 0);
     size_t got = ctx.speaker_got;
     // Partial frames are padded with silence, matching the transmitted PCM.
@@ -1882,6 +1885,9 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
       ctx.current_speaker_dbfs = compute_rms_dbfs_i16(ctx.spk_buffer, ctx.bus_frame_size, 1);
 #endif
     } else {
+      // The clock still needs silence. Waiting for its DMA slot with the read
+      // pending can make every main-loop poll see a busy speaker after EOF.
+      release_read();
       memset(ctx.spk_buffer, 0, ctx.speaker_frame_bytes);
 #ifdef USE_ESP_AUDIO_STACK_TDM_REF_DIAGNOSTIC
       ctx.current_speaker_dbfs = -120.0f;
@@ -1900,17 +1906,15 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
 
   void *tx_data;
   size_t tx_bytes;
-  if (!this->format_tx_frame_(ctx, &tx_data, &tx_bytes)) {
+  const bool formatted = this->format_tx_frame_(ctx, &tx_data, &tx_bytes);
+  const bool written = formatted && this->write_tx_dma_blocks_(ctx, tx_data, tx_bytes, ctx.speaker_got);
+  if (ctx.speaker_got != 0)
+    release_read();
+  if (!formatted) {
     ESP_LOGE(TAG, "TX audio-effects format conversion failed; stopping audio session");
     this->set_i2s_error_(true);
     this->audio_stack_running_.store(false, std::memory_order_relaxed);
-#ifdef USE_ESP_AUDIO_STACK_MONO_REF
-    this->save_tx_reference_(ctx, nullptr);
-#endif
-    return;
   }
-
-  const bool written = this->write_tx_dma_blocks_(ctx, tx_data, tx_bytes, ctx.speaker_got);
 #ifdef USE_ESP_AUDIO_STACK_MONO_REF
   this->save_tx_reference_(ctx, written ? ctx.spk_buffer : nullptr);
 #else
