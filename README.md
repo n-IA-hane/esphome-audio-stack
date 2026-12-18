@@ -493,6 +493,7 @@ existing stack's `processor_id` to the AFE ID. Do not declare both processors.
 | VAD, voice activity detection | Whether speech is present | Optional activity detection for voice-aware consumers |
 | AGC, automatic gain control | Variation in speech level | Correct ADC gain; it cannot restore clipped samples |
 | SE/BSS, two-microphone speech enhancement | Uses both microphones to improve speech separation | A second real microphone and the correct channel layout |
+| [WakeNet](esphome/components/esp_afe/README.md#optional-wakenet-detection) | Detects a wake word inside Espressif's AFE | Explicit model and automation. Leave it out when using Micro Wake Word. |
 
 A single-microphone starting point is:
 

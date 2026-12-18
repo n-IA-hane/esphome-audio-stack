@@ -26,9 +26,9 @@ not wait for another input block, and the AEC algorithm, microphone rate and
 speaker-reference processing are unchanged.
 
 The adapter uses the manager directly, so it does not create an additional GMF
-AFE element, pipeline task, output data bus or wake/command state machine. VAD
-comes from the manager's result; ESPHome Micro Wake Word remains the separate
-wake-word consumer. ESP-SR can still create its own algorithm worker, for example
+AFE element, pipeline task, output data bus or command state machine. VAD
+comes from the manager's result. By default ESPHome Micro Wake Word listens to
+the microphone separately. ESP-SR can still create its own algorithm worker, for example
 for dual-microphone Speech Enhancement.
 
 Starting installs the output callback before the input callback can resume the
@@ -36,10 +36,44 @@ manager. Stopping gates new work, wakes any blocked input callback and detaches
 both callbacks through the manager's synchronization APIs before resetting or
 releasing buffers. The input and output FIFOs remain bounded.
 
-WakeNet is disabled through the official AFE configuration and no WakeNet model
-is selected. Some inert WakeNet symbols can remain linked by Espressif's supplied
-AFE library. This component does not patch the vendor library or add linker stubs
-to remove them.
+### Optional WakeNet detection
+
+Leave out `wakenet` for Micro Wake Word. The default AFE build skips WakeNet
+inference and model data. With no WakeNet model or external model source
+selected, the linker also drops the unused detector implementations. Some AFE
+control functions still have WakeNet in their names.
+
+To try Espressif's own detector, add this block to your existing `esp_afe`
+configuration. Use the ID of the ordinary microphone on the same Audio Stack.
+The [dual microphone example](../../../examples/06-dual-mic-afe-bss.yaml)
+calls it `processed_mic`.
+
+```yaml
+esp_afe:
+  id: processor
+  # Keep your existing AFE settings here.
+  wakenet:
+    model: wn10_alexa
+    microphone: processed_mic
+    on_wake_word_detected:
+      - logger.log:
+          format: "Detected %s"
+          args: [wake_word.c_str()]
+```
+
+The detector listens inside the AFE while the microphone is unmuted.
+Muting discards queued detections. Other consumers such as continuous VAD
+can keep the audio pipeline running. The trigger runs once on ESPHome's main
+loop for each detection and passes the model's label as `wake_word`.
+The example only logs the word. To start Assist, replace the log action
+with your usual wake automation. Use one detector to start each session.
+
+Choose one bundled ESP-SR model, for example `wn10_alexa` or `wn9_hiesp`.
+ESPHome validates the name before compiling. Its weights share a single
+embedded model table with optional NSNet and need no extra flash partition.
+Check the free space in your OTA slot. WakeNet also reserves at least
+8,192 bytes for the GMF feed stack and 4,096 for fetch. Larger configured
+stacks are preserved. Removing the block and rebuilding removes this cost.
 
 ### What reaches Micro Wake Word
 
