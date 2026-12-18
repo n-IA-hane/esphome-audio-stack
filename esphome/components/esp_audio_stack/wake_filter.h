@@ -87,6 +87,7 @@ class WakeFilter
   uint32_t max_us() const { return max_.load(std::memory_order_relaxed); }
 #endif
   bool owns(void *token) const { return owner_ == token; }
+  bool playback_active() const { return hold_ != 0; }
   bool muted() const { return !listener_->is_running() || listener_->get_mute_state() || source_->get_mute_state(); }
   float gain() const { return gain_; }
   float reference_gain() const { return reference_gain_; }
@@ -101,18 +102,21 @@ class WakeFilter
 #endif
   }
 
+  static constexpr size_t FRAME = 256;
+
   // The standalone AEC produces a 512-sample period. Consume it in the
   // same 256-sample windows as dual AFE, without queuing an extra period.
   // Emit each window before reusing output_, including the priming fallback.
   template<typename Emit>
   bool process_period(const int16_t *a, const int16_t *b, const int16_t *ref, size_t count,
-                      const int16_t *normal, Emit emit) {
-    if (!a || !b || !ref || !normal || count == 0 || count % FRAME != 0) {
+                      const int16_t *normal, Emit emit, bool enabled = true) {
+    if (!enabled) reset();
+    if ((enabled && (!a || !b || !ref)) || !normal || count == 0 || count % FRAME != 0) {
       reset();
       return false;
     }
     for (size_t pos = 0; pos < count; pos += FRAME) {
-      const auto *audio = process(a + pos, b + pos, ref + pos, FRAME, normal + pos);
+      const auto *audio = enabled ? process(a + pos, b + pos, ref + pos, FRAME, normal + pos) : nullptr;
       emit(audio ? audio : normal + pos, FRAME * sizeof(int16_t));
     }
     return true;
@@ -128,12 +132,6 @@ class WakeFilter
       reset();
       return nullptr;
     }
-#if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
-    if (prefer_processed_ && normal != nullptr) {
-      presence_.convert(normal, output_, FRAME);
-      return output_;
-    }
-#endif
     unsigned level = 0;
     for (size_t j = 0; j < len; j += 4) level += std::abs(int(ref[j]));
     // About -46 dBFS mean absolute reference, with a 352 ms tail.
@@ -141,6 +139,12 @@ class WakeFilter
       hold_ = 22;
     else if (hold_ > 0)
       --hold_;
+#if defined(USE_ESP_AFE_P4_MONO_NS) && defined(USE_ESP_AUDIO_STACK_WAKE_CALIBRATION)
+    if (prefer_processed_ && normal != nullptr) {
+      presence_.convert(normal, output_, FRAME);
+      return output_;
+    }
+#endif
     if (!hold_) {
       active_ = false;
 #ifdef USE_ESP_AUDIO_STACK_WAKE_SPECTRUM
@@ -213,7 +217,7 @@ class WakeFilter
   }
 
  protected:
-  static constexpr size_t FRAME = 256, BLOCK = 64;
+  static constexpr size_t BLOCK = 64;
   // ESP-DSP 1.8.2 ARP4 biquad returns an uninitialized status register.
   // Its FIRD kernel also faulted during playback on a rev 1.3 panel.
   // Use the ordinary FIR and checked C implementations on P4. These use

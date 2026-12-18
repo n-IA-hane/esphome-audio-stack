@@ -22,6 +22,9 @@
 #endif
 #include "../esp_audio_stack/audio_core_processor.h"
 #include "../esp_audio_stack/audio_core_audio_utils.h"
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+#include "../esp_audio_stack/wake_channels.h"
+#endif
 #include "afe_diagnostic_counter.h"
 #include "aec_intent.h"
 #include "post_afe_ns.h"
@@ -114,6 +117,9 @@ using esp_audio_stack::ProcessorTelemetry;
 /// This avoids blocking the consumer's audio task on any global mutex.
 class EspAfe final : public Component, public AudioProcessor {
  public:
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  void set_wake_channels(esp_audio_stack::WakeChannels *channels) { this->wake_channels_ = channels; }
+#endif
 #ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
   void set_raw_capture_parent(esp_audio_stack::ESPAudioStack *parent) { this->raw_capture_parent_ = parent; }
 #endif
@@ -399,7 +405,13 @@ class EspAfe final : public Component, public AudioProcessor {
   static int32_t manager_read_cb_(void *buffer, int bytes, void *ctx, uint32_t ticks);
   static void manager_result_cb_(afe_fetch_result_t *result, void *ctx);
   esp_gmf_err_io_t gmf_input_acquire_(esp_gmf_payload_t *load, uint32_t wanted_size, int wait_ticks);
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  esp_audio_stack::WakeChannels *wake_channels_{nullptr};
+  bool wake_layout_logged_{false}, wake_layout_warned_{false};
+  esp_gmf_err_io_t gmf_output_release_(esp_gmf_payload_t *load, int wait_ticks, const afe_fetch_result_t *result = nullptr);
+#else
   esp_gmf_err_io_t gmf_output_release_(esp_gmf_payload_t *load, int wait_ticks);
+#endif
   bool start_pipeline_();
   bool pause_pipeline_();
   void stop_pipeline_();

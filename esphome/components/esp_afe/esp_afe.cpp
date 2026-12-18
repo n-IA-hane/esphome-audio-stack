@@ -839,6 +839,9 @@ bool EspAfe::start_pipeline_() {
   if (this->fetch_output_ring_) {
     this->fetch_output_ring_->reset();
   }
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  if (this->wake_channels_ != nullptr) this->wake_channels_->reset();
+#endif
   this->reset_output_prebuffer_();
   this->feed_queue_frames_.store(0, std::memory_order_relaxed);
   this->fetch_queue_frames_.store(0, std::memory_order_relaxed);

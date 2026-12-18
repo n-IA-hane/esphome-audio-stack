@@ -419,6 +419,9 @@ class ESPAudioStack final : public Component {
 #ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
   void set_wake_filter(WakeFilter *filter) { this->wake_filter_ = filter; }
 #endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  void set_wake_channels(void *mic) { this->wake_channels_mic_ = mic; }
+#endif
 
   // Microphone interface
   bool add_mic_data_callback(MicDataCallback callback, void *ctx) {
@@ -1042,6 +1045,9 @@ class ESPAudioStack final : public Component {
   // Mic data callbacks
 #ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
   WakeFilter *wake_filter_{nullptr};
+#endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  void *wake_channels_mic_{nullptr};
 #endif
   MicCallbackSlot mic_callbacks_[MAX_LISTENERS]{};  // Post-processor stream for MWW, VA, call components
   size_t mic_callback_count_{0};

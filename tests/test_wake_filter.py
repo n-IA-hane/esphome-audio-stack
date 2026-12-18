@@ -32,8 +32,7 @@ def test_identification_rejects_bad_audio_and_recovers_known_delays():
         fit(triple)
 
 
-@pytest.mark.parametrize("target", ["ESP32S3", "ESP32P4"])
-def test_dsp_contract_and_reference_gate(tmp_path, target):
+def write_dsp_headers(tmp_path, target):
     # Expose only the safe symbols for each target. P4 must not call the
     # generic biquad (ARP4), the decimating ARP4 FIR, or Xtensa assembly.
     # Host stand-ins use ESP-DSP's oldest-first FIR and biquad equations.
@@ -79,6 +78,11 @@ inline int dsps_biquad_f32(const float*x,float*y,int n,float*c,float*w){
  w[1]=w[0];w[0]=d;}return 0;
 }
 """)
+
+
+@pytest.mark.parametrize("target", ["ESP32S3", "ESP32P4"])
+def test_dsp_contract_and_reference_gate(tmp_path, target):
+    write_dsp_headers(tmp_path, target)
     source = tmp_path / "test.cpp"
     source.write_text("""
 #include "wake_filter.h"

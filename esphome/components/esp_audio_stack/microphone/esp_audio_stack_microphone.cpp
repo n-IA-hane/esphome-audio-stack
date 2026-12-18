@@ -23,17 +23,26 @@ void ESPAudioStackMicrophone::setup() {
 
   this->parent_->add_on_lifecycle_callback([this]() { this->enable_loop_soon_any_context(); });
 
-  // Configure audio stream info for 16-bit mono PCM at output rate
-  // When rate conversion is active, mic delivers data at output_sample_rate (e.g. 16 kHz).
-  // AudioStreamInfo constructor: (bits_per_sample, channels, sample_rate)
-  this->audio_stream_info_ = audio::AudioStreamInfo(16, 1, this->parent_->get_output_sample_rate());
-
-  // Pre-allocate callback buffer to avoid heap allocation in the RT audio task.
-  // Do not grow this vector in on_audio_data_(): that callback runs in the
-  // parent audio task.
-  const size_t callback_buffer_bytes = this->parent_->get_mic_callback_buffer_size();
-  this->audio_buffer_.reserve(callback_buffer_bytes);
-  ESP_LOGCONFIG(TAG, "  Callback Buffer: %u bytes", (unsigned) callback_buffer_bytes);
+  // The paired wake listener always receives 256 frames, even with 512-frame
+  // AEC periods. Interleave directly into its one preallocated callback buffer.
+  uint8_t channels = 1;
+  size_t callback_bytes = this->parent_->get_mic_callback_buffer_size();
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  if (this->wake_channels_ != nullptr) {
+    channels = WakeChannels::CHANNELS;
+    callback_bytes = DEFAULT_AUDIO_FRAME_SAMPLES * WakeChannels::FRAME_BYTES;
+  } else
+#endif
+#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
+  if (this->multichannel_) {
+    channels = 2;
+    callback_bytes = WakeFilter::FRAME * channels * sizeof(int16_t);
+    this->audio_buffer_.resize(callback_bytes);
+  } else
+#endif
+    this->audio_buffer_.reserve(callback_bytes);
+  this->audio_stream_info_ = audio::AudioStreamInfo(16, channels, this->parent_->get_output_sample_rate());
+  ESP_LOGCONFIG(TAG, "  Callback Buffer: %u bytes", (unsigned) callback_bytes);
 
   // Standard microphone output is always post-processor. MWW, VA and
   // call components all consume the same cleaned stream.
@@ -47,7 +56,7 @@ void ESPAudioStackMicrophone::dump_config() {
   ESP_LOGCONFIG(TAG, "ESP Audio Stack Microphone:");
   ESP_LOGCONFIG(TAG, "  Sample Rate: %" PRIu32 " Hz", this->parent_->get_output_sample_rate());
   ESP_LOGCONFIG(TAG, "  Bits Per Sample: 16");
-  ESP_LOGCONFIG(TAG, "  Channels: 1 (mono)");
+  ESP_LOGCONFIG(TAG, "  Channels: %u", (unsigned) this->audio_stream_info_.get_channels());
 }
 
 void ESPAudioStackMicrophone::start() {
@@ -86,10 +95,36 @@ void ESPAudioStackMicrophone::mic_data_callback(void *ctx, const uint8_t *data, 
   static_cast<ESPAudioStackMicrophone *>(ctx)->on_audio_data_(data, len, capture_time_us);
 }
 
+#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
+void ESPAudioStackMicrophone::publish_wake_pair(const int16_t *wake, const int16_t *processed, int64_t capture_time_us) {
+  if (this->state_ != microphone::STATE_RUNNING || !this->multichannel_)
+    return;
+  auto *dst = this->audio_buffer_.data();
+  for (size_t i = 0; i < WakeFilter::FRAME; ++i) {
+    const int16_t pair[2]{wake[i], processed[i]};
+    std::memcpy(dst, pair, sizeof(pair));
+    dst += sizeof(pair);
+  }
+  this->publish_audio_(this->audio_buffer_, this->audio_stream_info_, capture_time_us);
+}
+#endif
+
 void ESPAudioStackMicrophone::on_audio_data_(const uint8_t *data, size_t len, int64_t capture_time_us) {
   if (this->state_ != microphone::STATE_RUNNING) {
     return;
   }
+
+#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
+  if (this->wake_channels_ != nullptr) {
+    if (this->get_mute_state() || this->wake_source_->get_mute_state() || len % sizeof(int16_t) != 0 ||
+        len > DEFAULT_AUDIO_FRAME_SAMPLES * sizeof(int16_t))
+      return;
+    auto &frame = this->wake_channels_->finish(data, len / sizeof(int16_t));
+    this->publish_audio_(std::span<uint8_t>(frame.data(), len * WakeChannels::CHANNELS), this->audio_stream_info_,
+                         capture_time_us);
+    return;
+  }
+#endif
 
   if (len > this->audio_buffer_.capacity()) {
     LOG_W_THROTTLED("Mic callback frame too large: %u > %u bytes; dropping", (unsigned) len,
