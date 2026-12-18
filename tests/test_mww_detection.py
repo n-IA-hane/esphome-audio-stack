@@ -23,6 +23,22 @@ def test_one_detection_and_same_channel_vad(tmp_path):
     subprocess.run([exe], cwd=tmp_path, check=True, timeout=5)
 
 
+def test_shifted_features_only_for_a_strided_pair(tmp_path):
+    source = (FORK / "channel_detection.cpp").read_text()
+    unit = tmp_path / "alignment.cpp"
+    unit.write_text(
+        HARNESS.replace("#define USE_MICRO_WAKE_WORD_VAD", "#define USE_MWW_INPUT_PHASES")
+        + method(source, "bool MicroWakeWord::classify_channels_(")
+        + ALIGNMENTS
+    )
+    exe = tmp_path / "alignment"
+    subprocess.run(
+        ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O2", unit, "-o", exe],
+        check=True,
+    )
+    subprocess.run([exe], cwd=tmp_path, check=True, timeout=5)
+
+
 HARNESS = r"""
 #include <cassert>
 #include <algorithm>
@@ -41,6 +57,12 @@ struct Model {
   DetectionEvent outputs[3]{};
   bool active{true}, fresh{true}, ok{true};
   unsigned lanes{3}, resets{};
+  bool prepared{true};
+  unsigned releases{};
+  unsigned stride{1};
+  unsigned feature_stride() const { return stride; }
+  bool prepare_primary() const { return prepared; }
+  void release_channels() { ++releases; }
   bool is_enabled() const { return active; }
   unsigned multichannel_count() const { return lanes; }
   void reset_all_probabilities() { ++resets; }
@@ -116,7 +138,31 @@ int main() {
   vad.outputs[0]={true,255};
   classify();
   assert(q.heard.size()==5);
+  two.prepared=false;
+  classify();
+  assert(m.primary_only_ && one.releases==1 && two.releases==1 && vad.releases==1);
   one.ok=false;
   assert(!m.classify_channels_(nullptr,false));
+}
+"""
+
+ALIGNMENTS = r"""
+int main() {
+  Queue q;
+  Model one, many;
+  MicroWakeWord m;
+  m.detection_queue_=&q;
+  m.input_channels_=2;
+  m.wake_word_models_={&one,&many};
+  many.stride=3;
+  one.outputs[2]={true,247};
+  many.outputs[2]={true,231};
+  assert(m.classify_channels_(nullptr,true));
+  assert(q.heard.empty());
+  assert(m.classify_channels_(nullptr,false));
+  assert(q.heard.size()==1 && q.channel==2 && !one.resets && many.resets==1);
+  m.primary_only_=true;
+  assert(m.classify_channels_(nullptr,false));
+  assert(q.heard.size()==1);
 }
 """

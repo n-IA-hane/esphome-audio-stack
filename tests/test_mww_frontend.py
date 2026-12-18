@@ -6,6 +6,8 @@ import subprocess
 
 import pytest
 
+from test_volume_reference_runtime import method
+
 ROOT = Path(__file__).resolve().parents[1]
 FORK = ROOT / "optional/components/micro_wake_word"
 
@@ -17,21 +19,58 @@ def test_multichannel_frontend(tmp_path):
     (tmp_path / "esp_heap_caps.h").write_text(
         "#include <stdlib.h>\n#define heap_caps_malloc(count,caps) malloc(count)\n"
     )
-    flags = ["-O1", "-fwrapv", "-I.", f"-I{source / 'include'}", f"-I{source / 'src'}", "-fsanitize=address"]
+    flags = [
+        "-O1",
+        "-fwrapv",
+        "-I.",
+        f"-I{source / 'include'}",
+        f"-I{source / 'src'}",
+        "-fsanitize=address",
+    ]
     subprocess.run(
-        ["cc", "-std=gnu17", *flags, "-c", *sorted((source / "src").glob("*.c"))], cwd=tmp_path, check=True
+        ["cc", "-std=gnu17", *flags, "-c", *sorted((source / "src").glob("*.c"))],
+        cwd=tmp_path,
+        check=True,
     )
     component = (FORK / "micro_wake_word.cpp").read_text()
     start = component.index("bool MicroWakeWord::generate_features_(")
-    body = component[start : component.index("\n}", start) + 2].replace("MicroWakeWord::", "")
-    init = component[component.index("  this->frontend_config_.window.size_ms") : component.index("  this->event_group_ =")]
-    init = init.replace("this->frontend_config_", "cfg").replace("this->features_step_size_", "step")
-    (tmp_path / "check.cpp").write_text(HARNESS.replace("// CONFIG", init).replace("// GENERATE", body))
-    subprocess.run(
-        ["g++", "-std=c++20", *flags, f"-I{FORK}", "check.cpp", *tmp_path.glob("*.o"), "-o", "check"],
-        cwd=tmp_path, check=True,
+    body = component[start : component.index("\n}", start) + 2].replace(
+        "MicroWakeWord::", ""
     )
-    subprocess.run([tmp_path / "check"], cwd=tmp_path, check=True, timeout=18)
+    init = component[
+        component.index("  this->frontend_config_.window.size_ms") : component.index(
+            "  this->event_group_ ="
+        )
+    ]
+    init = init.replace("this->frontend_config_", "cfg").replace(
+        "this->features_step_size_", "step"
+    )
+    process = method(
+        (FORK / "channel_detection.cpp").read_text(),
+        "bool MicroWakeWord::process_channels_(",
+    )
+    for label, runner in (
+        ("normal", HARNESS),
+        ("timing", TIMING.replace("// PROCESS", process)),
+    ):
+        (tmp_path / "check.cpp").write_text(
+            runner.replace("// CONFIG", init).replace("// GENERATE", body)
+        )
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++20",
+                *flags,
+                f"-I{FORK}",
+                "check.cpp",
+                *tmp_path.glob("*.o"),
+                "-o",
+                label,
+            ],
+            cwd=tmp_path,
+            check=True,
+        )
+        subprocess.run([tmp_path / label], cwd=tmp_path, check=True, timeout=18)
 
 
 HARNESS = r"""
@@ -108,5 +147,66 @@ int main() {
   for(int n: {2,3})
     for(int step: {10,15,20,30})
       for(bool fallback: {true,false}) compare(n,step,fallback);
+}
+"""
+
+TIMING = r"""
+#define USE_MWW_MULTICHANNEL
+#define USE_MWW_INPUT_PHASES
+#define USE_ESP32
+#include "channel_frontend.h"
+#include <frontend_util.h>
+#include <cassert>
+#include <random>
+#include <vector>
+using namespace esphome::micro_wake_word;
+using std::clamp;
+// GENERATE
+size_t transforms{};
+struct MicroWakeWord {
+  static constexpr size_t width = PREPROCESSOR_FEATURE_SIZE;
+  bool have_previous_{false},primary_only_{false};
+  uint8_t input_channels_{2};
+  std::array<int8_t,width*2> previous_features_{};
+  FrontendState frontend_state_{};
+  ChannelFrontend channels_;
+  std::vector<std::array<int8_t,width>> reference;
+  bool process_channels_(const int16_t*,size_t,size_t&);
+  static bool generate_features_(FrontendState &state,const int16_t *pcm,size_t n,int8_t *features,size_t *used) {
+    auto emitted=::generate_features_(state,pcm,n,features,used);
+    transforms+=emitted;
+    return emitted;
+  }
+  bool classify_channels_(const int8_t *f,bool shared){
+    const size_t n=reference.size();
+    assert(!shared);
+    for(unsigned lane=0;lane<3;++lane)
+      assert(!memcmp(f+lane*width,reference[n>lane?n-1-lane:0].data(),width));
+    return true;
+  }
+};
+// PROCESS
+int main(){
+  for(int step: {10,20}){
+    FrontendConfig cfg{};
+    // CONFIG
+    MicroWakeWord m;
+    FrontendState mono{};
+    assert(FrontendPopulateState(&cfg,&m.frontend_state_,16000));
+    assert(FrontendPopulateState(&cfg,&mono,16000));
+    std::mt19937 rnd(23);
+    transforms=0;
+    for(int k=0;k<2000;++k){
+      int16_t pcm[94],input[47];
+      for(unsigned j=0;j<47;++j){pcm[2*j]=input[j]=int16_t(rnd());pcm[2*j+1]=int16_t(rnd());}
+      std::array<int8_t,PREPROCESSOR_FEATURE_SIZE> f;
+      size_t used=0,expected=0;
+      if(generate_features_(mono,input,47,f.data(),&expected))m.reference.push_back(f);
+      assert(m.process_channels_(pcm,47,used)&&used==expected);
+    }
+    assert(transforms==m.reference.size() && transforms>200);
+    FrontendFreeStateContents(&mono);
+    FrontendFreeStateContents(&m.frontend_state_);
+  }
 }
 """

@@ -43,6 +43,25 @@ processed microphone together. The same calibration works for every word.
 After two seconds of identical audio the detector shares the primary
 history. It splits the histories again on the first different samples.
 
+### Try different timing during playback
+
+With the same calibrated microphone, set `multichannel: timing` to test
+different alignments of the filtered signal. Some models group three
+10 ms feature slices into a prediction. A syllable that lands on the
+boundary of a group can be easier to recognize one slice later.
+
+The original prediction stays on time. The detector reuses the same
+spectrogram and keeps up to two shifted histories, depending on the
+model's input stride. A stride of one needs only one history. The ordinary
+stream indicates when the filter is active. Only the filtered signal
+is classified in this mode.
+
+Try both quiet speech and interruptions over loud playback. On one
+Waveshare S3 Box V2 the extra alignments improved recognition at one
+volume and missed more words at another. Keep the original thresholds
+when comparing. Timing mode requires a wake filter and is separate from
+the optional Micro Wake Word VAD model. The AFE's own VAD can stay active.
+
 ## Use the separated outputs of a dual microphone AFE
 
 This alternative works with an existing 16 kHz, two-input `esp_afe`
@@ -86,6 +105,9 @@ Audio Stack.
   Each signal keeps its own overlapping audio, noise estimate, model state
   and scores. The FFT workspace is shared. A detection cools down every
   signal for that word.
+- The C++ callback reports the winning zero-based `channel`. In timing
+  mode that field is the offset in feature steps. The regular YAML
+  trigger still receives the original `wake_word` string.
 - Use models with the same feature step in one frontend, including the VAD.
   Older V1 manifests use 20 ms. Most current V2 models use 10 ms.
   Local, HTTP and Git sources use the regular ESPHome syntax.

@@ -42,6 +42,9 @@ def model(root, name, step=10):
     [
         "default",
         "pair",
+        "timing",
+        "timing_vad",
+        "timing_source",
         "separated",
         "mono",
         "no_flag",
@@ -54,7 +57,7 @@ def model(root, name, step=10):
     ],
 )
 def test_wake_sources(tmp_path, kind):
-    paired = kind == "pair"
+    paired = kind in ("pair", "timing", "timing_vad")
     example = "04-dual-mic-downmix" if paired else "06-dual-mic-afe-bss"
     source = (
         (ROOT / f"examples/{example}.yaml")
@@ -79,7 +82,7 @@ def test_wake_sources(tmp_path, kind):
     doc["esphome"]["build_path"] = str(tmp_path / "build")
     base = doc["microphone"][0]["id"]
     listener = base
-    if kind in ("pair", "separated"):
+    if paired or kind == "separated":
         listener = "wake_input"
         mic = {"platform": "esp_audio_stack", "id": listener}
         if paired:
@@ -114,6 +117,10 @@ def test_wake_sources(tmp_path, kind):
     }
     if kind not in ("no_flag", "default"):
         mww["multichannel"] = True
+    if kind.startswith("timing"):
+        mww["multichannel"] = "timing"
+        if kind != "timing_vad":
+            del mww["vad"]
     if kind == "no_flag":
         mww["microphone"]["channels"] = [0, 1]
     if kind == "empty":
@@ -137,7 +144,17 @@ def test_wake_sources(tmp_path, kind):
         timeout=40,
     )
     out = result.stdout + result.stderr
-    if kind in ("no_flag", "bad_step", "bad_vad", "arena", "empty", "zero", "cutoff"):
+    if kind in (
+        "no_flag",
+        "bad_step",
+        "bad_vad",
+        "arena",
+        "empty",
+        "zero",
+        "cutoff",
+        "timing_source",
+        "timing_vad",
+    ):
         text = {
             "no_flag": "multichannel: true",
             "bad_step": "positive feature_step_size",
@@ -146,6 +163,8 @@ def test_wake_sources(tmp_path, kind):
             "empty": "Not a valid model name",
             "zero": "positive sliding_window_size",
             "cutoff": "probability_cutoff must be between",
+            "timing_source": "requires a calibrated wake_filter",
+            "timing_vad": "separate Micro Wake Word VAD",
         }
         assert result.returncode and text[kind] in out, out
         return
@@ -154,6 +173,7 @@ def test_wake_sources(tmp_path, kind):
     cpp = (src / "main.cpp").read_text()
     defines = (src / "esphome/core/defines.h").read_text()
     assert ("USE_MWW_MULTICHANNEL" in defines) == (kind != "default")
+    assert ("USE_MWW_INPUT_PHASES" in defines) == (kind == "timing")
     assert ("USE_ESP_AUDIO_STACK_WAKE_PAIR" in defines) == paired
     assert ("USE_ESP_AUDIO_STACK_WAKE_CHANNELS" in defines) == (kind == "separated")
     assert cpp.count("->add_channel(0)") == 2
@@ -161,4 +181,4 @@ def test_wake_sources(tmp_path, kind):
     assert cpp.count("->add_channel(2)") == int(kind == "separated")
     assert "listener->set_features_step_size(10)" in cpp
     assert '178, 7, "Prova", 34000' in cpp and '249, 12, "Stop", 34000' in cpp
-    assert "listener->add_vad_model(" in cpp
+    assert ("listener->add_vad_model(" in cpp) == (kind != "timing")

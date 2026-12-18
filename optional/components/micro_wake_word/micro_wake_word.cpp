@@ -145,11 +145,13 @@ void MicroWakeWord::setup() {
     this->mark_failed();
     return;
   }
+#ifndef USE_MWW_INPUT_PHASES
   if (this->input_channels_ > 1) {
     this->histories_ = RAMAllocator<ChannelHistory>().make_unique_array_for_overwrite(this->input_channels_ - 1);
     if (!this->histories_)
       ESP_LOGW(TAG, "Insufficient memory for extra microphone histories. Listening on the primary channel");
   }
+#endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
   this->channels_.set_merge_idle(true);
 #endif
@@ -218,8 +220,13 @@ void MicroWakeWord::inference_task(void *params) {
 
     if (!(xEventGroupGetBits(this_mww->event_group_) & ERROR_BITS)) {
 #ifdef USE_MWW_MULTICHANNEL
-      this_mww->primary_only_ = !this_mww->histories_;
       this_mww->channels_.reset();
+#ifdef USE_MWW_INPUT_PHASES
+      this_mww->primary_only_ = false;
+      this_mww->have_previous_ = false;
+#else
+      this_mww->primary_only_ = !this_mww->histories_;
+#endif
       uint32_t last_pcm = 0;
       bool have_pcm = false;
 #ifdef USE_MICRO_WAKE_WORD_VAD
