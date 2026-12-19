@@ -450,7 +450,7 @@ CONFIG_SCHEMA = cv.All(
                 max_channels=3,
             ),
             cv.Optional(CONF_MULTICHANNEL, default=False): cv.Any(
-                cv.boolean, cv.one_of("frequency", lower=True)
+                cv.boolean, cv.one_of("frequency", "adaptive", lower=True)
             ),
             cv.Optional(CONF_MODELS, default=[]): cv.ensure_list(
                 cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)
@@ -528,9 +528,9 @@ def _validate_channels(config):
             raise cv.Invalid("Selecting multiple microphone channels requires multichannel: true")
         return config
     mic = fv.get_declaring_config(source[CONF_MICROPHONE])
-    if config[CONF_MULTICHANNEL] == "frequency":
+    if config[CONF_MULTICHANNEL] in ("frequency", "adaptive"):
         if mic.get(CONF_PLATFORM) != "esp_audio_stack" or "wake_filter" not in mic:
-            raise cv.Invalid("multichannel: frequency requires a calibrated wake_filter microphone")
+            raise cv.Invalid(f"multichannel: {config[CONF_MULTICHANNEL]} requires a calibrated wake_filter microphone")
     if mic.get(CONF_PLATFORM) != "esp_audio_stack":
         return config
     if "wake_filter" in mic:
@@ -601,8 +601,10 @@ async def to_code(config):
     cg.add_define("USE_MICRO_WAKE_WORD")
     if config[CONF_MULTICHANNEL]:
         cg.add_define("USE_MWW_MULTICHANNEL")
-        if config[CONF_MULTICHANNEL] == "frequency":
+        if config[CONF_MULTICHANNEL] in ("frequency", "adaptive"):
             cg.add_define("USE_MWW_FREQUENCY_VIEW")
+        if config[CONF_MULTICHANNEL] == "adaptive":
+            cg.add_define("USE_MWW_PAUSE_VIEW")
     cg.add_define(
         "MICRO_WAKE_WORD_TASK_CORE",
         cg.RawExpression("tskNO_AFFINITY")

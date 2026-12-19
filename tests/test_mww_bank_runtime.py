@@ -86,7 +86,7 @@ def bank_probe(tmp_path_factory):
         objects = list(pool.map(compile_source, enumerate(runtime_sources(vendor))))
     (tmp / "runtime.h.gch").unlink()
     build(
-        "-I.", f"-I{COMPONENT}", "-DUSE_ESP32", "-DUSE_MWW_MULTICHANNEL",
+        "-I.", f"-I{COMPONENT}", "-DUSE_ESP32", "-DUSE_MWW_MULTICHANNEL", "-DUSE_MWW_PAUSE_VIEW",
         "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wl,--gc-sections",
         COMPONENT / "streaming_model.cpp", COMPONENT / "streaming_bank.cpp", COMPONENT / "model_data.cpp",
         "probe.cpp", *objects, "-o", "bank",
@@ -298,6 +298,53 @@ void check_cooldown() {
   }
 }
 
+// A withheld secondary group must leave TFLM state and the probability
+// window untouched. Compare with two independent interpreters. The
+// primary consumes every group, the second consumes just retained groups.
+void check_pauses(int stride, int window) {
+  auto fb = delay_graph(stride);
+  auto create = [&]() {
+    return std::make_unique<WakeWordModel>("word", fb.data(), fb.size(), 247, window, "word", HOST_ARENA, true, false);
+  };
+  auto model = create(), primary = create(), secondary = create();
+  Features f{};
+  PauseView view;
+  bool fresh[2]{};
+  DetectionEvent events[2]{};
+  std::array<int8_t,40> activity{};
+  std::vector<int8_t> rows(stride * 40);
+  int skipped = 0;
+  for (int group = 0; group < 220; ++group) {
+    for (int step = 0; step < stride; ++step) {
+      auto slice = group * stride + step;
+      activity.fill(slice % 34 < 7 ? 100 : -128);
+      view.update(activity.data(), 10, false);
+      model->set_pause_view(view, 10);
+      std::fill_n(f.data(), 40, int8_t(slice % 120 - 120));
+      std::fill_n(f.data() + 40, 40, int8_t(slice % 97 - 50));
+      std::copy_n(f.data() + 40, 40, rows.data() + step * 40);
+      assert(primary->perform_streaming_inference(f.data()));
+      assert(model->perform_streaming_inference_multi(f.data(), 2, fresh, events));
+      bool complete = step + 1 == stride;
+      bool pause = complete && view.hold(stride * 10);
+      assert(fresh[0] == complete && fresh[1] == (complete && !pause));
+      if (pause)
+        ++skipped;
+      if (complete && !pause)
+        for (int k = 0; k < stride; ++k)
+          assert(secondary->perform_streaming_inference(rows.data() + k * 40));
+      assert(model->last_probability(0) == primary->last_probability(0));
+      assert(model->last_probability(1) == secondary->last_probability(0));
+      if (group > 160 && complete && !pause) {
+        auto check = secondary->determine_detected();
+        assert(events[1].average_probability == check.average_probability);
+        assert(events[1].max_probability == check.max_probability);
+      }
+    }
+  }
+  assert(skipped > 0);
+}
+
 void check_reset() {
   auto fb = delay_graph(1);
   WakeWordModel model("word", fb.data(), fb.size(), 120, 3, "word", HOST_ARENA, true, false);
@@ -434,6 +481,9 @@ int main(int argc, char **argv) {
   } else if (mode == "reset") {
     check_reset();
     check_cooldown();
+    for (int stride : {1, 3, 5})
+      for (int window : {1, 5, 12})
+        check_pauses(stride, window);
   } else if (mode == "runtime") {
     check_runtime();
   } else if (mode == "unsupported") {

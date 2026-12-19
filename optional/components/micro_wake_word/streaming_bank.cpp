@@ -278,36 +278,47 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
   if (!this->process_slice_(features))
     return false;
   const size_t offset = (this->current_stride_step_ - 1) * PREPROCESSOR_FEATURE_SIZE;
-  if (this->current_stride_step_ < stride) {
+  const bool complete = this->current_stride_step_ == stride;
+  if (complete) {
+    was_new[0] = true;
+    events[0] = this->determine_detected();
+  }
+  if (!complete && this->unprocessed_probability_status_ && this->ignore_windows_ == 0)
+    events[0] = this->determine_detected();
+  if (!this->bank_ || shared)
+    return true;
+#ifdef USE_MWW_PAUSE_VIEW
+  const bool hold = complete && this->pauses_ && this->pauses_->hold(stride * this->step_ms_);
+#else
+  constexpr bool hold = false;
+#endif
+  if (!complete || hold) {
     // ESPHome retries an ignored prediction as soon as cooldown expires, even
     // on a partial stride. Reuse the same ring without invoking the interpreter.
-    if (this->unprocessed_probability_status_ && this->ignore_windows_ == 0)
-      events[0] = this->determine_detected();
-    if (this->bank_ && !shared) {
-      for (uint8_t i = 1; i < channels; ++i) {
-        auto &channel = this->bank_->channels[i];
+    for (uint8_t i = 1; i < channels; ++i) {
+      auto &channel = this->bank_->channels[i];
+      this->advance_cooldown_(channel.probabilities[previous_index], channel.ignore);
+      if (hold) {
+        // Follow the primary cursor without adding a score or invoking the model.
+        auto *end = channel.probabilities + this->sliding_window_size_;
+        std::rotate(channel.probabilities, end - 1, end);
+      } else {
         std::memcpy(channel.partial + offset, features + i * PREPROCESSOR_FEATURE_SIZE, PREPROCESSOR_FEATURE_SIZE);
-        this->advance_cooldown_(channel.probabilities[previous_index], channel.ignore);
-        if (channel.pending && channel.ignore == 0) {
-          auto swap_window = [&]() {
-            std::swap_ranges(this->recent_streaming_probabilities_.begin(), this->recent_streaming_probabilities_.end(),
-                             channel.probabilities);
-            std::swap(this->ignore_windows_, channel.ignore);
-            std::swap(this->unprocessed_probability_status_, channel.pending);
-          };
-          swap_window();
-          events[i] = this->determine_detected();
-          swap_window();
-        }
+      }
+      if (channel.pending && channel.ignore == 0) {
+        auto swap_window = [&]() {
+          std::swap_ranges(this->recent_streaming_probabilities_.begin(), this->recent_streaming_probabilities_.end(),
+                           channel.probabilities);
+          std::swap(this->ignore_windows_, channel.ignore);
+          std::swap(this->unprocessed_probability_status_, channel.pending);
+        };
+        swap_window();
+        events[i] = this->determine_detected();
+        swap_window();
       }
     }
     return true;
   }
-
-  was_new[0] = true;
-  events[0] = this->determine_detected();
-  if (!this->bank_ || shared)
-    return true;
 
   // All channels advance in lockstep. Swap the recurrent state only at an invocation boundary.
   if (!this->bank_->save(*this->mrv_, 0)) {

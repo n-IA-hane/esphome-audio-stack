@@ -52,6 +52,7 @@ def test_multichannel_frontend(tmp_path):
     for label, runner in (
         ("normal", HARNESS),
         ("frequency", FREQUENCY.replace("// PROCESS", process)),
+        ("adaptive", "#define USE_MWW_PAUSE_VIEW\n" + FREQUENCY.replace("// PROCESS", process)),
     ):
         (tmp_path / "check.cpp").write_text(
             runner.replace("// CONFIG", init).replace("// GENERATE", body)
@@ -168,7 +169,7 @@ size_t transforms{};
 struct MicroWakeWord {
   static constexpr size_t width = PREPROCESSOR_FEATURE_SIZE;
   bool primary_only_{false};
-  uint8_t input_channels_{2};
+  uint8_t input_channels_{2}, features_step_size_{10};
   FrontendState frontend_state_{};
   ChannelFrontend channels_;
   std::vector<std::array<int8_t,width>> reference;
@@ -194,11 +195,68 @@ struct MicroWakeWord {
   }
 };
 // PROCESS
+#ifdef USE_MWW_PAUSE_VIEW
+void check_phrase() {
+  ChannelFrontend frontend;
+  auto &view = frontend.pauses;
+  int8_t samples[40], mapped[40];
+  auto feed = [&](int n, int8_t value, bool playback=false) {
+    std::fill_n(samples,40,value);
+    while(n--) view.update(samples,10,playback);
+  };
+  feed(200,-128);
+  assert(view.shared() && !view.eligible());
+  feed(2,100);
+  assert(view.shared());  // An isolated impulse cannot open the alternate history.
+  feed(6,100);
+  assert(!view.shared() && !view.eligible());
+  feed(9,-128);
+  assert(!view.hold(30));
+  feed(3,-128);
+  assert(view.hold(30) && !view.hold(50));
+  feed(3,-128);
+  assert(view.hold(30));
+  feed(3,-128);
+  assert(!view.hold(30));
+  feed(5,127);
+  assert(!view.eligible());
+  feed(1,127);
+  assert(view.eligible() && !view.shared() && !view.hold(30));
+  feed(55,-128);
+  assert(!view.eligible() && view.shared());
+  feed(1,20,true);
+  assert(view.restart() && !view.shared() && !view.hold(30) && view.eligible());
+  feed(1,20,true);
+  assert(!view.restart());
+  feed(1,20);
+  assert(view.restart() && view.shared() && !view.eligible());
+  feed(24,-128);
+  feed(8,100);
+  feed(17,-128);
+  feed(8,127);
+  assert(!view.eligible());  // A short hesitation is insufficient.
+  frontend.reset();
+  assert(view.shared() && !view.eligible());
+  for (int i=0;i<40;++i) samples[i]=int8_t(i);
+  view.map(samples,mapped);
+  auto lo=std::log1p(FILTERBANK_LOWER_BAND_LIMIT/700.);
+  auto interval=(std::log1p(FILTERBANK_UPPER_BAND_LIMIT/700.)-lo)/41.;
+  for(int i=0;i<40;++i) {
+    auto hz=700*std::expm1(lo+(i+1)*interval);
+    auto src=std::lround((std::log1p(hz/(700*.90))-lo)/interval)-1;
+    assert(mapped[i]==std::clamp<long>(src,0,39));
+  }
+}
+#endif
 int main(){
+#ifdef USE_MWW_PAUSE_VIEW
+  check_phrase();
+#endif
   for(int step: {10,20}){
     FrontendConfig cfg{};
     // CONFIG
     MicroWakeWord m;
+    m.features_step_size_=step;
     FrontendState mono{};
     assert(FrontendPopulateState(&cfg,&m.frontend_state_,16000));
     assert(FrontendPopulateState(&cfg,&mono,16000));

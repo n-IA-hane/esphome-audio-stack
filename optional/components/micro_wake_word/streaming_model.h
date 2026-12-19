@@ -3,6 +3,9 @@
 #ifdef USE_ESP32
 
 #include "preprocessor_settings.h"
+#ifdef USE_MWW_PAUSE_VIEW
+#include "pause_view.h"
+#endif
 #include "model_data.h"
 
 #include "esphome/core/helpers.h"
@@ -57,6 +60,15 @@ class StreamingModel {
   /// on every slice. Such a decision neither advances the score window nor sets was_new.
   bool perform_streaming_inference_multi(const int8_t *features, uint8_t channels, bool *was_new,
                                          DetectionEvent *events, bool shared = false);
+#ifdef USE_MWW_PAUSE_VIEW
+  // The frontend owns the policy for the lifetime of the inference task.
+  void set_pause_view(const PauseView &view, uint8_t step_ms) {
+    this->pauses_ = &view;
+    this->step_ms_ = step_ms;
+    if (this->bank_ && view.restart())
+      this->bank_->shared = true;
+  }
+#endif
   /// Start the normal wake word cooldown on all channels without interrupting the audio stream.
   void reset_all_probabilities();
   /// Discard a partial stride and all model history after a discontinuity in the input.
@@ -176,6 +188,10 @@ class StreamingModel {
   uint8_t requested_channels_{0};
   bool invoked_{false};
   bool warned_fallback_{false};
+#ifdef USE_MWW_PAUSE_VIEW
+  const PauseView *pauses_{nullptr};
+  uint8_t step_ms_{0};
+#endif
 #endif
 };
 

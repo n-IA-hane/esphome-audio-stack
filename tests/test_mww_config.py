@@ -42,6 +42,8 @@ def model(root, name, step=10):
     [
         "default",
         "pair",
+        "adaptive",
+        "adaptive_source",
         "frequency",
         "frequency_vad",
         "frequency_source",
@@ -57,7 +59,7 @@ def model(root, name, step=10):
     ],
 )
 def test_wake_sources(tmp_path, kind):
-    paired = kind in ("pair", "frequency", "frequency_vad")
+    paired = kind in ("pair", "frequency", "frequency_vad", "adaptive")
     example = "04-dual-mic-downmix" if paired else "06-dual-mic-afe-bss"
     source = (
         (ROOT / f"examples/{example}.yaml")
@@ -117,6 +119,8 @@ def test_wake_sources(tmp_path, kind):
     }
     if kind not in ("no_flag", "default"):
         mww["multichannel"] = True
+    if kind.startswith("adaptive"):
+        mww["multichannel"] = "adaptive"
     if kind.startswith("frequency"):
         mww["multichannel"] = "frequency"
         if kind != "frequency_vad":
@@ -152,6 +156,7 @@ def test_wake_sources(tmp_path, kind):
         "empty",
         "zero",
         "cutoff",
+        "adaptive_source",
         "frequency_source",
     ):
         text = {
@@ -162,6 +167,7 @@ def test_wake_sources(tmp_path, kind):
             "empty": "Not a valid model name",
             "zero": "positive sliding_window_size",
             "cutoff": "probability_cutoff must be between",
+            "adaptive_source": "requires a calibrated wake_filter",
             "frequency_source": "requires a calibrated wake_filter",
         }
         assert result.returncode and text[kind] in out, out
@@ -171,7 +177,8 @@ def test_wake_sources(tmp_path, kind):
     cpp = (src / "main.cpp").read_text()
     defines = (src / "esphome/core/defines.h").read_text()
     assert ("USE_MWW_MULTICHANNEL" in defines) == (kind != "default")
-    assert ("USE_MWW_FREQUENCY_VIEW" in defines) == (kind in ("frequency", "frequency_vad"))
+    assert ("USE_MWW_PAUSE_VIEW" in defines) == (kind == "adaptive")
+    assert ("USE_MWW_FREQUENCY_VIEW" in defines) == (kind in ("frequency", "frequency_vad", "adaptive"))
     assert ("USE_ESP_AUDIO_STACK_WAKE_PAIR" in defines) == paired
     assert ("USE_ESP_AUDIO_STACK_WAKE_CHANNELS" in defines) == (kind == "separated")
     assert cpp.count("->add_channel(0)") == 2

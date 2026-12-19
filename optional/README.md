@@ -75,6 +75,29 @@ setup with `multichannel: frequency`, then play the passage without speaking
 to check for accidental wakes. Repeat with another voice before choosing a
 setting for the whole household.
 
+### When you pause between words
+
+If you say “Okay”, hesitate, then say “Nabu”, try this setting on the
+same calibrated microphone.
+
+```yaml
+micro_wake_word:
+  multichannel: adaptive
+```
+
+During playback this uses the same two checks as `frequency`. Between
+playbacks the ordinary check hears every frame. When speech starts, the
+second check reuses the same model with a smaller frequency shift and
+shortens quiet gaps in its own input. It can wake Assist only after hearing
+activity on both sides of a pause of 180 to 540 ms. Longer gaps discard
+that history so separate conversations cannot be joined across them.
+
+The extra check shares the FFT, interpreter and model storage with
+`frequency`. It spends additional CPU time during speech. Its clock
+stops skipping frames as soon as activity resumes. The primary check,
+VAD and cooldown stay on real time. Your recordings and the audio sent
+to Assist remain unchanged.
+
 ## Use the separated outputs of a dual microphone AFE
 
 This alternative works with an existing 16 kHz, two-input `esp_afe`

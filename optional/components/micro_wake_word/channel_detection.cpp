@@ -33,6 +33,17 @@ bool MicroWakeWord::process_channels_(const int16_t *samples, size_t frames, siz
   if (!ready)
     return true;
 #ifdef USE_MWW_FREQUENCY_VIEW
+#ifdef USE_MWW_PAUSE_VIEW
+  if (!this->primary_only_) {
+    auto &view = this->channels_.pauses;
+    view.update(features, this->features_step_size_, !this->channels_.shared());
+    if (this->channels_.shared()) {
+      if (!view.shared())
+        PauseView::map(features, features + PREPROCESSOR_FEATURE_SIZE);
+      return this->classify_channels_(features, view.shared());
+    }
+  }
+#endif
   if (!this->primary_only_ && !this->channels_.shared()) {
     // Estimate a second pronunciation without resampling PCM or running a second FFT.
     // Map each Mel center f to the nearest band at f / 0.8, clamped to the last band.
@@ -96,6 +107,9 @@ bool MicroWakeWord::classify_channels_(const int8_t *features, bool shared) {
   this->vad_state_ = !gated || speech;
 #endif
   for (auto *model : this->wake_word_models_) {
+#ifdef USE_MWW_PAUSE_VIEW
+    model->set_pause_view(this->channels_.pauses, this->features_step_size_);
+#endif
     if (!model->perform_streaming_inference_multi(features, count, fresh, events, shared))
       return false;
     // Keep each model's threshold and VAD decision on the signal that produced it.
@@ -104,6 +118,10 @@ bool MicroWakeWord::classify_channels_(const int8_t *features, bool shared) {
     for (uint8_t i = 0; i < (shared ? 1 : count); ++i) {
       if (!events[i].detected)
         continue;
+#ifdef USE_MWW_PAUSE_VIEW
+      if (i != 0 && !this->channels_.pauses.eligible())
+        continue;
+#endif
 #ifdef USE_MICRO_WAKE_WORD_VAD
       if (gated && !this->voice_[i])
         continue;

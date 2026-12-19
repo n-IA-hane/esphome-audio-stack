@@ -85,6 +85,9 @@ The [optional Micro Wake Word fork](../optional/README.md) can check a
 second version of the filtered voice during playback. Use
 `multichannel: frequency` for two frequency mappings or `multichannel: true`
 to compare the calibrated output with the ordinary processed microphone.
+If you often pause in the middle of a wake phrase, try
+[`multichannel: adaptive`](../optional/README.md#when-you-pause-between-words).
+It also checks a shorter version of the pause between playbacks.
 The same calibration works for every wake word. Recalibrate when the
 playback path, microphone gain or acoustic arrangement changes.
 

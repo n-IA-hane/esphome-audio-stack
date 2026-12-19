@@ -2,6 +2,9 @@
 
 #ifdef USE_MWW_MULTICHANNEL
 #include "preprocessor_settings.h"
+#ifdef USE_MWW_PAUSE_VIEW
+#include "pause_view.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -40,7 +43,14 @@ class ChannelFrontend {
   static constexpr uint8_t MAX_INPUTS = 3;
   static constexpr size_t CHUNK = 64;
 
+#ifdef USE_MWW_PAUSE_VIEW
+  PauseView pauses;
+#endif
+
   void reset() {
+#ifdef USE_MWW_PAUSE_VIEW
+    this->pauses = {};
+#endif
     this->shared_ = true;
     this->equal_frames_ = 0;
   }
