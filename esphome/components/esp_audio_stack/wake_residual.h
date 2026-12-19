@@ -15,9 +15,6 @@
 #include <new>
 
 #include "dl_rfft.h"
-#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
-#include "wake_band_mask.h"
-#endif
 #include "esp_heap_caps.h"
 
 namespace esphome::esp_audio_stack {
@@ -134,13 +131,7 @@ class WakeResidual {
   }
   float frame[N];
   WakeLevel level;
-#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
-  WakeBandMask mask;
-#endif
-  bool render(const int16_t *monitor, int16_t *output, const int16_t *reference = nullptr) {
-#ifndef USE_ESP_AUDIO_STACK_WAKE_MASK
-    (void) reference;
-#endif
+  bool render(const int16_t *monitor, int16_t *output) {
     for (size_t base = 0; base < N; base += HOP) {
       std::memcpy(raw_ + HOP + LAG, monitor + base, HOP * sizeof(int16_t));
       for (size_t i = 0; i < HOP; i++) {
@@ -163,10 +154,6 @@ class WakeResidual {
         fft_data_[i] *= g;
         fft_data_[i + 1] *= g;
       }
-#ifdef USE_ESP_AUDIO_STACK_WAKE_MASK
-      if (reference != nullptr)
-        mask.process(fft_data_, ambient_, reference + base, window_, fft_, first_);
-#endif
       first_ = false;
       if (dl_irfft_f32_run(fft_, fft_data_) != ESP_OK) return false;
       for (size_t i = 0; i < HOP; i++) {

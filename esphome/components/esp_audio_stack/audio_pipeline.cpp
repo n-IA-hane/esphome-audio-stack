@@ -38,9 +38,6 @@
 #include "audio_core_audio_utils.h"
 #include "audio_buffer_requirements.h"
 #include "audio_core_log_utils.h"
-#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
-#include "microphone/esp_audio_stack_microphone.h"
-#endif
 #ifndef USE_ESP_AUDIO_STACK_HARDWARE_CODEC
 #include "native_i2s_capture_time.h"
 #endif
@@ -636,9 +633,6 @@ void ESPAudioStack::preallocate_audio_buffers_from_task_() {
 
 void ESPAudioStack::audio_session_() {
   AudioTaskCtx ctx{};
-#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
-  if (this->wake_filter_ != nullptr) this->wake_filter_->reset();
-#endif
   // Telemetry compute paths gated on log level: when ESPHOME_LOG_LEVEL is
   // below DEBUG the entire block is stripped, leaving zero runtime cost
   // (no per-frame counters, no processor_->telemetry() call, no heap probes).
@@ -777,14 +771,7 @@ void ESPAudioStack::audio_session_() {
     ctx.hot_output_volume_q31 = this->hot_output_volume_q31_.load(std::memory_order_relaxed);
     ctx.speaker_running = this->speaker_running_.load(std::memory_order_relaxed);
     ctx.speaker_paused = this->speaker_paused_.load(std::memory_order_relaxed);
-#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
-    const bool was_capturing = ctx.mic_running;
-#endif
     ctx.mic_running = this->has_mic_consumers_.load(std::memory_order_relaxed);
-#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
-    // Playback may keep the same hardware session open between listeners.
-    if (was_capturing && !ctx.mic_running && this->wake_filter_ != nullptr) this->wake_filter_->reset();
-#endif
 #ifdef USE_ESP_AUDIO_STACK_RING_REF
     // Never carry playback history into a new capture session. In TYPE2-style
     // software-reference mode the speaker may run long before a mic consumer
@@ -1612,11 +1599,6 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
   for (size_t i = 0; i < this->mic_callback_count_; i++) {
     const auto &slot = this->mic_callbacks_[i];
     if (slot.fn != nullptr) {
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-      if (slot.ctx == this->wake_channels_mic_ &&
-          (!ctx.processor_ready || ctx.output_buffer != ctx.aec_output || ctx.input_gain_q31 == 0 || ctx.mic_gain_q31 == 0))
-        continue;
-#endif
 #ifdef USE_ESP_AUDIO_STACK_WAKE_FILTER
       auto *filter = this->wake_filter_;
       if (filter != nullptr && filter->owns(slot.ctx)) {
@@ -1640,42 +1622,16 @@ void ESPAudioStack::dispatch_mic_callbacks_(const AudioTaskCtx &ctx) {
           continue;
         }
 #endif
-        const bool calibrated = ready && ctx.spk_ref_buffer != nullptr && ctx.mic_gain_q31 == INT32_MAX &&
-                                ctx.mic_gain_boost_q16 == 65536 && this->get_hardware_gain(false) == filter->gain() &&
-                                this->get_hardware_gain(true) == filter->reference_gain();
-        int64_t stamp = ctx.output_capture_time_us;
-#ifdef USE_ESP_AUDIO_STACK_WAKE_PAIR
-        // Never reinterpret mono or unprocessed passthrough PCM as a pair.
-        if (ctx.output_buffer != ctx.aec_output) {
-          filter->reset();
-          continue;
-        }
-        auto *listener = static_cast<ESPAudioStackMicrophone *>(slot.ctx);
-        const auto *processed = ctx.output_buffer;
-        filter->process_period(primary, secondary, ctx.spk_ref_buffer, ctx.current_output_frame_size, ctx.output_buffer,
-                               [&](const int16_t *audio, size_t) {
-                                 if (filter->muted()) {
-                                   filter->reset();
-                                   return;
-                                 }
-                                 // Preserve the usual quiet-room gain on the primary channel too.
-                                 listener->publish_wake_pair(audio, filter->playback_active() ? processed : audio, stamp);
-                                 processed += WakeFilter::FRAME;
-                                 if (stamp != 0) stamp += 16000;  // 256 frames at 16 kHz
-                               }, calibrated);
-        continue;
-#else
-        if (calibrated) {
+        if (ready && ctx.mic_gain_q31 == INT32_MAX && ctx.mic_gain_boost_q16 == 65536 &&
+            this->get_hardware_gain(false) == filter->gain() && this->get_hardware_gain(true) == filter->reference_gain()) {
           if (filter->process_period(primary, secondary, ctx.spk_ref_buffer, ctx.input_frame_size, ctx.output_buffer,
-                                     [&](const int16_t *audio, size_t bytes) {
-                                       slot.fn(slot.ctx, reinterpret_cast<const uint8_t *>(audio), bytes, stamp);
-                                       if (stamp != 0) stamp += 16000;
+                                     [&slot](const int16_t *audio, size_t bytes) {
+                                       slot.fn(slot.ctx, reinterpret_cast<const uint8_t *>(audio), bytes, 0);
                                      }))
             continue;
         } else {
           filter->reset();
         }
-#endif
       }
 #endif
       slot.fn(slot.ctx, (const uint8_t *) ctx.output_buffer, ctx.current_output_frame_bytes,

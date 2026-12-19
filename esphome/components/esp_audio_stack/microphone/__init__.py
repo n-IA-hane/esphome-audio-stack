@@ -8,7 +8,7 @@
 import math
 
 import esphome.codegen as cg
-from esphome.components import audio, microphone, speaker
+from esphome.components import microphone, speaker
 from esphome.components.esp32 import add_idf_component, get_esp32_variant
 from esphome.components.esp32.const import VARIANT_ESP32P4, VARIANT_ESP32S3
 import esphome.final_validate as fv
@@ -36,10 +36,7 @@ ESPAudioStackMicrophone = esp_audio_stack_ns.class_(
 
 
 def _set_stream_limits(config):
-    set_facade_limits(config, microphone=True)
-    if WAKE_CHANNELS in config:
-        audio.set_stream_limits(min_channels=3, max_channels=3)(config)
-    return config
+    return set_facade_limits(config, microphone=True)
 
 
 def _reject_child_audio_overrides(config):
@@ -65,41 +62,7 @@ def _reject_child_audio_overrides(config):
 
 
 WAKE_FILTER = "wake_filter"
-WAKE_CHANNELS = "wake_channels"
-PLAYBACK_MODEL = "playback_model"
-_MODEL_DATA = "esp_audio_stack.wake_mask"
 WakeFilter = esp_audio_stack_ns.class_("WakeFilter")
-WakeChannels = esp_audio_stack_ns.class_("WakeChannels")
-
-
-def enable_wake_pair(config):
-    """Request both processed signals before validating a microphone source."""
-    if WAKE_FILTER not in config:
-        raise cv.Invalid("Paired wake audio requires a wake_filter microphone")
-    audio.set_stream_limits(min_channels=2, max_channels=2)(config)
-
-
-def _validate_wake_channels(config, full):
-    source = fv.get_declaring_config(config[WAKE_CHANNELS]["source"])
-    stack = fv.get_declaring_config(config[CONF_ESP_AUDIO_STACK_ID])
-    if (
-        WAKE_FILTER in source
-        or WAKE_CHANNELS in source
-        or source.get(CONF_ESP_AUDIO_STACK_ID) != config[CONF_ESP_AUDIO_STACK_ID]
-    ):
-        raise cv.Invalid("source must be an ordinary microphone on the same Audio Stack")
-    if sum(WAKE_CHANNELS in mic for mic in full["microphone"]) != 1:
-        raise cv.Invalid("Only one wake_channels microphone is supported")
-    processor = stack.get("processor_id")
-    afe = fv.get_declaring_config(processor) if processor is not None else {}
-    if (
-        "esp_afe" not in full
-        or afe.get("mic_num") != 2
-        or not afe.get("se_enabled")
-        or stack.get("mic_mix") != "passthrough"
-        or config[audio.CONF_MAX_SAMPLE_RATE] != 16000
-    ):
-        raise cv.Invalid("wake_channels requires a 16 kHz dual esp_afe with SE and mic_mix: passthrough")
 
 
 def _check_weights(values):
@@ -150,7 +113,6 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
         cv.Optional("max_gain", default=1): cv.int_range(min=1, max=32),
         cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
         cv.Required("calibration"): cv.Any(cv.one_of("automatic"), _PROFILE_SCHEMA),
-        cv.Optional(PLAYBACK_MODEL): cv.file_,
         cv.Optional("initial_profile"): _PROFILE_SCHEMA,
         cv.Optional("speaker"): cv.use_id(speaker.Speaker),
         cv.Optional("can_calibrate"): cv.returning_lambda,
@@ -161,14 +123,6 @@ _WAKE_FILTER_SCHEMA = cv.Schema(
 def _validate_wake_filter(config, full):
     profile = config[WAKE_FILTER]
     auto = profile["calibration"] == "automatic"
-    if PLAYBACK_MODEL in profile:
-        if not auto or get_esp32_variant() != VARIANT_ESP32S3 or config[audio.CONF_MAX_SAMPLE_RATE] != 16000:
-            raise cv.Invalid("playback_model requires ESP32-S3, automatic calibration and 16 kHz microphone output")
-        from .playback_model import load_playback_model
-
-        # Keep the validated snapshot out of the config dump and use the exact
-        # same bytes for generation even if the local file changes afterwards.
-        CORE.data[_MODEL_DATA] = load_playback_model(profile[PLAYBACK_MODEL])
     cal = profile.get("initial_profile") if auto else profile["calibration"]
     if auto:
         if "speaker" not in profile or "can_calibrate" not in profile:
@@ -201,7 +155,7 @@ def _validate_wake_filter(config, full):
         raise cv.Invalid("Only one calibrated wake microphone is supported")
     stack_id = config[CONF_ESP_AUDIO_STACK_ID]
     source = next((m for m in mics if m.get(CONF_ID) == profile["source"]), {})
-    if WAKE_FILTER in source or WAKE_CHANNELS in source or source.get(CONF_ESP_AUDIO_STACK_ID) != stack_id:
+    if WAKE_FILTER in source or source.get(CONF_ESP_AUDIO_STACK_ID) != stack_id:
         raise cv.Invalid(
             "source must be an ordinary microphone on the same Audio Stack"
         )
@@ -264,13 +218,7 @@ CONFIG_SCHEMA = cv.All(
     microphone.MICROPHONE_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(ESPAudioStackMicrophone),
-            cv.Exclusive(WAKE_FILTER, "wake_audio"): _WAKE_FILTER_SCHEMA,
-            cv.Exclusive(WAKE_CHANNELS, "wake_audio"): cv.Schema(
-                {
-                    cv.GenerateID(): cv.declare_id(WakeChannels),
-                    cv.Required("source"): cv.use_id(ESPAudioStackMicrophone),
-                }
-            ),
+            cv.Optional(WAKE_FILTER): _WAKE_FILTER_SCHEMA,
             cv.GenerateID(CONF_ESP_AUDIO_STACK_ID): cv.use_id(ESPAudioStack),
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -282,16 +230,7 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config):
     if WAKE_FILTER in config:
         _validate_wake_filter(config, fv.full_config.get())
-    if WAKE_CHANNELS in config:
-        _validate_wake_channels(config, fv.full_config.get())
-    # A consumer may already have requested the pair in its own final validator.
-    paired = config[audio.CONF_MAX_CHANNELS] == 2
-    final_validate_facade(config, microphone=True)
-    if paired:
-        enable_wake_pair(config)
-    if WAKE_CHANNELS in config:
-        audio.set_stream_limits(min_channels=3, max_channels=3)(config)
-    return config
+    return final_validate_facade(config, microphone=True)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -305,25 +244,11 @@ async def to_code(config):
     parent = await cg.get_variable(config[CONF_ESP_AUDIO_STACK_ID])
     cg.add(var.set_parent(parent))
 
-    if WAKE_CHANNELS in config:
-        profile = config[WAKE_CHANNELS]
-        cg.add_define("USE_ESP_AUDIO_STACK_WAKE_CHANNELS")
-        src = await cg.get_variable(profile["source"])
-        stack = fv.get_declaring_config(config[CONF_ESP_AUDIO_STACK_ID], CORE.config)
-        afe = await cg.get_variable(stack["processor_id"])
-        channels = cg.new_Pvariable(profile[CONF_ID])
-        cg.add(afe.set_wake_channels(channels))
-        cg.add(var.set_wake_channels(channels, src))
-        cg.add(parent.set_wake_channels(var))
-
     if WAKE_FILTER in config:
         profile = config[WAKE_FILTER]
         auto = profile["calibration"] == "automatic"
         cal = profile.get("initial_profile") if auto else profile["calibration"]
         cg.add_define("USE_ESP_AUDIO_STACK_WAKE_FILTER")
-        if config[audio.CONF_MAX_CHANNELS] == 2:
-            cg.add_define("USE_ESP_AUDIO_STACK_WAKE_PAIR")
-            cg.add(var.set_multichannel(True))
         add_idf_component(name="espressif/esp-dsp", ref="1.8.2")
         src = await cg.get_variable(profile["source"])
         filt = cg.new_Pvariable(profile[CONF_ID])
@@ -344,24 +269,6 @@ async def to_code(config):
                 else cg.nullptr
             )
             cg.add(filt.set_residual_profile(spectrum))
-            if PLAYBACK_MODEL in profile:
-                from .playback_model import ARRAY_LENGTHS
-
-                cg.add_define("USE_ESP_AUDIO_STACK_WAKE_MASK")
-                if "micro_wake_word" not in CORE.config:
-                    add_idf_component(name="espressif/esp-nn", ref="1.5.0")
-                model = CORE.data[_MODEL_DATA]
-                arrays = []
-                for name in ARRAY_LENGTHS:
-                    ctype = cg.int8 if name in ("w1", "w2") else cg.float_
-                    array_id = cg.unique_global_id(f"wake_mask_{name}", ctype)
-                    arrays.append(cg.progmem_array(array_id, model[name], align=16))
-                # Older v1 files omit the ramp and keep the original setter call.
-                cg.add(
-                    filt.set_playback_model(
-                        model["checksum"], model["floor"], *arrays, *model.get("reference_rms", ())
-                    )
-                )
             cg.add(filt.set_output_limit(profile["max_gain"]))
         if auto or "mic_balance" in cal:
             cg.add_define("USE_ESP_AUDIO_STACK_WAKE_TRACKING")

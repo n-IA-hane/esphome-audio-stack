@@ -52,9 +52,6 @@ bool EspAfe::process_planar(const int16_t *const *in_mics, const int16_t *in_ref
 
 bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out, uint8_t mic_channels_in,
                       const int16_t *in_secondary) {
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-  if (this->wake_channels_ != nullptr) this->wake_channels_->begin_frame();
-#endif
   const int transport_mic_channels = std::max<int>(1, mic_channels_in);
   const int primary_stride = in_secondary != nullptr ? 1 : transport_mic_channels;
   if (out == nullptr) {
@@ -203,13 +200,7 @@ bool EspAfe::process_(const int16_t *in_mic, const int16_t *in_ref, int16_t *out
   // have different sizes; leave bytes queued until a complete frame is ready.
   if (this->fetch_output_ring_ && this->output_prebuffer_ready_ &&
       this->fetch_output_ring_->available() >= output_bytes) {
-    size_t got;
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-    if (this->wake_channels_ != nullptr)
-      got = this->wake_channels_->read(*this->fetch_output_ring_, out, output_bytes);
-    else
-#endif
-      got = this->fetch_output_ring_->read(reinterpret_cast<uint8_t *>(out), output_bytes, 0);
+    size_t got = this->fetch_output_ring_->read(reinterpret_cast<uint8_t *>(out), output_bytes, 0);
     if (got == output_bytes) {
 #ifdef USE_ESP_AFE_POST_AGC
       // Run post-AFE AGC only after a complete consumer frame is assembled,
@@ -301,11 +292,7 @@ void EspAfe::manager_result_cb_(afe_fetch_result_t *result, void *ctx) {
   } else
 #endif
   {
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-    self->gmf_output_release_(&payload, 0, result);
-#else
     self->gmf_output_release_(&payload, 0);
-#endif
   }
 #ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
   // Preserve selected PCM admission first. Vendor outputs remain borrowed
@@ -382,11 +369,7 @@ esp_gmf_err_io_t EspAfe::gmf_input_acquire_(esp_gmf_payload_t *load, uint32_t wa
   return ret;
 }
 
-esp_gmf_err_io_t EspAfe::gmf_output_release_(esp_gmf_payload_t *load, int wait_ticks
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-                                            , const afe_fetch_result_t *result
-#endif
-) {
+esp_gmf_err_io_t EspAfe::gmf_output_release_(esp_gmf_payload_t *load, int wait_ticks) {
   (void) wait_ticks;
   if (!this->accepting_processing_()) {
     return ESP_GMF_IO_OK;
@@ -410,27 +393,7 @@ esp_gmf_err_io_t EspAfe::gmf_output_release_(esp_gmf_payload_t *load, int wait_t
   if constexpr (ESP_AFE_DIAGNOSTIC_COUNTERS) {
     pending_bytes = this->fetch_output_ring_->available() % frame_bytes;
   }
-  size_t wrote;
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-  if (this->wake_channels_ != nullptr) {
-    const bool separated = result != nullptr && result->raw_data != nullptr && result->raw_data_channels == 3 &&
-                           result->trigger_channel_id >= 0 && result->trigger_channel_id < 3 &&
-                           this->afe_config_->se_init && !this->afe_config_->output_playback_channel;
-    if (separated && this->wake_channels_->available()) {
-      if (!this->wake_layout_logged_) {
-        this->wake_layout_logged_ = true;
-        ESP_LOGI(TAG, "AFE wake channels active, selected=%d, samples=%u", result->trigger_channel_id,
-                 static_cast<unsigned>(load->valid_size / sizeof(int16_t)));
-      }
-    } else if (!this->wake_layout_warned_) {
-      this->wake_layout_warned_ = true;
-      ESP_LOGW(TAG, "AFE wake channels unavailable, using selected mono on all channels");
-    }
-    wrote = this->wake_channels_->write(*this->fetch_output_ring_, load->buf, load->valid_size,
-                                         separated ? result->raw_data : nullptr, separated ? result->trigger_channel_id : 0);
-  } else
-#endif
-    wrote = this->fetch_output_ring_->write_without_replacement(load->buf, load->valid_size, 0, false);
+  const size_t wrote = this->fetch_output_ring_->write_without_replacement(load->buf, load->valid_size, 0, false);
   if (wrote != load->valid_size) {
     diag_add(this->output_ring_drop_);
   } else {
@@ -596,9 +559,6 @@ bool EspAfe::prepare_fetch_output_ring_() {
       ESP_LOGE(TAG, "Failed to allocate AFE fetch output ring buffer");
       return false;
     }
-#ifdef USE_ESP_AUDIO_STACK_WAKE_CHANNELS
-    if (this->wake_channels_ != nullptr) this->wake_channels_->prepare(ring_bytes);
-#endif
     this->reset_output_prebuffer_();
   }
 

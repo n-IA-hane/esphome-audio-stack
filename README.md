@@ -32,12 +32,6 @@ uses both channels before averaging and sends one mono signal to Micro
 Wake Word. Assist and calls keep the existing processed microphone. The [calibration guide](docs/WAKE_FILTER.md#calibrate-on-the-device)
 covers the two test sounds, panel controls and Home Assistant buttons.
 
-**Missed a wake word during a podcast?** The optional
-[Micro Wake Word fork](optional/README.md) can check a second frequency
-range while the speaker is playing. It reuses the same model and your
-calibrated filter. You can also compare microphone signals or use separate
-AFE outputs. The standard installation keeps ESPHome's detector.
-
 **Barge-in at high volume.** On some devices, saying the wake word to interrupt
 a reply becomes much less reliable when both Master Volume and the media player
 are at 100%. If the device misses you over loud speech or music, try
