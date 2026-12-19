@@ -112,9 +112,10 @@ def test_afe_worker_stack_placement_and_lifetime(session_binary, scenario):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("scenario", range(16, 21), ids=[
+@pytest.mark.parametrize("scenario", [16, 17, 18, 19, 20, 28], ids=[
     "vad-only-after-retirement", "vad-during-new-acquisition", "vad-live-with-another-consumer",
     "vad-intent-without-background-policy", "vad-start-cancel-during-retirement",
+    "vad-before-owner-publication-with-another-consumer",
 ])
 def test_vad_intent_restarts_only_the_owned_background_path(session_binary, scenario):
     result = subprocess.run(

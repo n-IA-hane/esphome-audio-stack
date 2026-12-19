@@ -40,7 +40,10 @@ const char *TAG="afe";
 using TickType_t=unsigned;using EventBits_t=unsigned;using esp_gmf_err_t=int;using esp_gmf_err_io_t=int;
 std::mutex observe_mutex;std::condition_variable observed;
 template<class F>void until(F predicate){std::unique_lock lock(observe_mutex);assert(observed.wait_for(lock,std::chrono::seconds(5),predicate));}
-struct EventGroup {std::mutex mutex;std::condition_variable changed;unsigned bits=0;};
+struct EventGroup {
+ std::mutex mutex;std::condition_variable changed;unsigned bits=0;
+ std::future<void> resume_after_run;
+};
 using EventGroupHandle_t=EventGroup*;
 unsigned xEventGroupWaitBits(EventGroup *e,unsigned wanted,bool clear,bool all,unsigned wait){
  std::unique_lock lock(e->mutex);auto ready=[&]{return all?(e->bits&wanted)==wanted:(e->bits&wanted)!=0;};
@@ -48,7 +51,15 @@ unsigned xEventGroupWaitBits(EventGroup *e,unsigned wanted,bool clear,bool all,u
  auto bits=e->bits;if(clear)e->bits&=~wanted;return bits;
 }
 std::atomic<unsigned> destroying{0},completed_fetches{0};
-void xEventGroupSetBits(EventGroup *e,unsigned bits){{std::lock_guard lock(e->mutex);e->bits|=bits;}e->changed.notify_all();if(bits&AFE_DESTROYING_EVENT)++destroying;if(bits&FETCH_TASK_DESTROYED)++completed_fetches;observed.notify_all();}
+void xEventGroupSetBits(EventGroup *e,unsigned bits){
+ {std::lock_guard lock(e->mutex);e->bits|=bits;}
+ e->changed.notify_all();
+ if(bits&AFE_DESTROYING_EVENT)++destroying;
+ if(bits&FETCH_TASK_DESTROYED)++completed_fetches;
+ observed.notify_all();
+ // Simulate preemption of the worker as soon as GMF wakes fetch.
+ if((bits&AFE_RUN_EVENT)&&e->resume_after_run.valid())e->resume_after_run.wait();
+}
 void xEventGroupClearBits(EventGroup *e,unsigned bits){std::lock_guard lock(e->mutex);e->bits&=~bits;}
 void vEventGroupDelete(EventGroup *e){delete e;}
 using SemaphoreHandle_t=std::mutex*;
@@ -331,12 +342,23 @@ int main(int argc,char **argv){
  }
  if(scenario>=16){
   afe.continuous_vad_=scenario!=19;afe.setup();assert(!afe.failed);
-  ESPAudioStack parent(&afe);parent.external_listener=scenario==18||scenario==19;
+  const bool during_start=scenario==28;
+  std::promise<void> finish_start;
+  if(during_start)afe.afe_manager_->ctrl_events->resume_after_run=finish_start.get_future();
+  ESPAudioStack parent(&afe);parent.external_listener=scenario==18||scenario==19||during_start;
   if(parent.external_listener)afe.set_processing_active(true);
   parent.sync_processor_background_consumer_();
   until([&]{return afe.afe_manager_&&afe.afe_manager_->afe_data->entered.load();});auto *old=afe.afe_manager_;
+  // GMF can enter fetch before the worker publishes the active acquisition.
+  // Only a live owner must apply the toggle synchronously.
+  if(scenario==18)until([&]{return afe.processing_owner_current_();});
   assert(afe.set_vad_enabled_runtime_(false));parent.sync_processor_background_consumer_();
-  if(scenario==18){
+  if(scenario==18||during_start){
+   if(during_start){
+    assert(!afe.processing_owner_current_()&&!afe.vad_enabled_&&afe.activity_pending_&&old->vad_enabled);
+    finish_start.set_value();
+    until([&]{return afe.processing_owner_current_()&&afe.is_reconfigure_idle();});
+   }
    assert(afe.processing_active_&&managers_created==1&&managers_destroyed==0&&!old->vad_enabled);
    assert(afe.set_vad_enabled_runtime_(true));parent.sync_processor_background_consumer_();
    assert(afe.processing_active_&&old->vad_enabled&&managers_created==1);release_fetch(old);
