@@ -70,7 +70,7 @@ struct Model {
     inputs=n;
     for(unsigned i=0;i<n;++i) {
       issued[i]=active && fresh && i<lanes && (!shared || !i);
-      if(issued[i])events[i]=outputs[i];
+      events[i]=issued[i] ? outputs[i] : DetectionEvent{};
     }
     return ok;
   }

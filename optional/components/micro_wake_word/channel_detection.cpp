@@ -102,7 +102,7 @@ bool MicroWakeWord::classify_channels_(const int8_t *features, bool shared) {
     // Cool down all its channels together so a delayed echo cannot trigger Assist twice.
     DetectionEvent *winner = nullptr;
     for (uint8_t i = 0; i < (shared ? 1 : count); ++i) {
-      if (!fresh[i] || !events[i].detected)
+      if (!events[i].detected)
         continue;
 #ifdef USE_MICRO_WAKE_WORD_VAD
       if (gated && !this->voice_[i])

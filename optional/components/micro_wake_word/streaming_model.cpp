@@ -457,6 +457,10 @@ VADModel::VADModel(const uint8_t *model_start, size_t model_size, uint8_t defaul
 }
 
 DetectionEvent VADModel::determine_detected() {
+#ifdef USE_MWW_MULTICHANNEL
+  // Unlike a wake word, a VAD prediction is always consumed on its own stride.
+  this->unprocessed_probability_status_ = false;
+#endif
   DetectionEvent detection_event{};
   detection_event.max_probability = 0;
   detection_event.average_probability = 0;

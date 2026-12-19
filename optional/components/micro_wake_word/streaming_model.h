@@ -53,6 +53,8 @@ class StreamingModel {
 #ifdef USE_MWW_MULTICHANNEL
   /// Input is one contiguous feature slice per channel. A shared input needs only the primary slice.
   /// Each completed prediction sets was_new on its channel, including predictions during warmup.
+  /// A pending wake decision can become eligible between predictions. Check events[i].detected
+  /// on every slice. Such a decision neither advances the score window nor sets was_new.
   bool perform_streaming_inference_multi(const int8_t *features, uint8_t channels, bool *was_new,
                                          DetectionEvent *events, bool shared = false);
   /// Start the normal wake word cooldown on all channels without interrupting the audio stream.
@@ -154,6 +156,7 @@ class StreamingModel {
       uint8_t *probabilities;
       int8_t *partial;
       int16_t ignore;
+      bool pending;
     } channels[MAX_CHANNELS];
     RAMUniquePtr<uint8_t[]> storage;
     size_t variables{0};

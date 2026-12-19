@@ -260,14 +260,40 @@ void compare(const Bytes &fb, int channels, bool vad) {
       assert(ref->perform_streaming_inference(features.data() + PREPROCESSOR_FEATURE_SIZE * i));
       assert(fresh[i] == ((i == 0 || !shared) && count % stride == 0));
       assert(ref->last_probability(0) == multi->last_probability(i));
-      if (count % stride == 0) {
+      if (ref->get_unprocessed_probability_status()) {
         auto event = ref->determine_detected();
-        if (fresh[i]) {
+        if (i == 0 || !shared) {
           assert(event.detected == events[i].detected);
           assert(event.average_probability == events[i].average_probability);
           assert(event.max_probability == events[i].max_probability);
         }
+      } else {
+        assert(!fresh[i] && !events[i].detected);
       }
+    }
+  }
+}
+
+void check_cooldown() {
+  auto fb = delay_graph(3);
+  WakeWordModel model("word", fb.data(), fb.size(), 247, 5, "word", HOST_ARENA, true, false);
+  Features features{};
+  DetectionEvent events[3]{};
+  bool fresh[3]{};
+  for (int t = 1; t <= 120; ++t) {
+    // The delay graph returns the previous stride's mean. Only lane 1 has
+    // four high outputs (99..108), then 240 at 111 and zero at 114.
+    features.fill(-128);
+    if (t >= 94 && t <= 108)
+      std::fill_n(features.data() + 40, 40, t <= 105 ? 127 : 112);
+    assert(model.perform_streaming_inference_multi(features.data(), 3, fresh, events));
+    for (int i = 0; i < 3; ++i) {
+      assert(fresh[i] == (t % 3 == 0));
+      assert(events[i].detected == (t == 112 && i == 1));
+    }
+    if (t == 112) {
+      assert(events[1].average_probability == 252 && events[1].max_probability == 255);
+      assert(model.last_probability(0) == 0 && model.last_probability(1) == 240);
     }
   }
 }
@@ -407,6 +433,7 @@ int main(int argc, char **argv) {
     check_channels();
   } else if (mode == "reset") {
     check_reset();
+    check_cooldown();
   } else if (mode == "runtime") {
     check_runtime();
   } else if (mode == "unsupported") {

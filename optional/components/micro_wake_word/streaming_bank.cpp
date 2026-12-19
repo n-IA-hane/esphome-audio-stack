@@ -246,6 +246,7 @@ bool StreamingModel::clone_primary_() {
       return false;
     std::memcpy(channel.probabilities, this->recent_streaming_probabilities_.data(), this->sliding_window_size_);
     channel.ignore = this->ignore_windows_;
+    channel.pending = this->unprocessed_probability_status_;
     if (partial_bytes)
       std::memcpy(channel.partial, tflite::GetTensorData<int8_t>(input), partial_bytes);
   }
@@ -258,6 +259,7 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
   if (channels == 0 || channels > MAX_CHANNELS || !features || !was_new || !events)
     return false;
   std::fill_n(was_new, channels, false);
+  std::fill_n(events, channels, DetectionEvent{});
   if (!this->prepare_model_())
     return false;
   if (!this->loaded_)
@@ -277,11 +279,26 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
     return false;
   const size_t offset = (this->current_stride_step_ - 1) * PREPROCESSOR_FEATURE_SIZE;
   if (this->current_stride_step_ < stride) {
+    // ESPHome retries an ignored prediction as soon as cooldown expires, even
+    // on a partial stride. Reuse the same ring without invoking the interpreter.
+    if (this->unprocessed_probability_status_ && this->ignore_windows_ == 0)
+      events[0] = this->determine_detected();
     if (this->bank_ && !shared) {
       for (uint8_t i = 1; i < channels; ++i) {
         auto &channel = this->bank_->channels[i];
         std::memcpy(channel.partial + offset, features + i * PREPROCESSOR_FEATURE_SIZE, PREPROCESSOR_FEATURE_SIZE);
         this->advance_cooldown_(channel.probabilities[previous_index], channel.ignore);
+        if (channel.pending && channel.ignore == 0) {
+          auto swap_window = [&]() {
+            std::swap_ranges(this->recent_streaming_probabilities_.begin(), this->recent_streaming_probabilities_.end(),
+                             channel.probabilities);
+            std::swap(this->ignore_windows_, channel.ignore);
+            std::swap(this->unprocessed_probability_status_, channel.pending);
+          };
+          swap_window();
+          events[i] = this->determine_detected();
+          swap_window();
+        }
       }
     }
     return true;
@@ -289,7 +306,6 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
 
   was_new[0] = true;
   events[0] = this->determine_detected();
-  this->unprocessed_probability_status_ = false;
   if (!this->bank_ || shared)
     return true;
 
@@ -303,6 +319,7 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
   auto *ring = this->recent_streaming_probabilities_.data();
   std::memcpy(primary.probabilities, ring, this->sliding_window_size_);
   primary.ignore = this->ignore_windows_;
+  primary.pending = this->unprocessed_probability_status_;
   bool ok = true;
   for (uint8_t i = 1; i < channels; ++i) {
     auto &channel = this->bank_->channels[i];
@@ -324,12 +341,13 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
     events[i] = this->determine_detected();
     std::memcpy(channel.probabilities, ring, this->sliding_window_size_);
     channel.ignore = this->ignore_windows_;
+    channel.pending = this->unprocessed_probability_status_;
   }
 
   this->current_stride_step_ = stride;
   this->last_n_index_ = index;
   this->ignore_windows_ = primary.ignore;
-  this->unprocessed_probability_status_ = false;
+  this->unprocessed_probability_status_ = primary.pending;
   std::memcpy(ring, primary.probabilities, this->sliding_window_size_);
   if (!this->bank_->restore(*this->mrv_, 0)) {
     this->unload_model();
@@ -337,6 +355,7 @@ bool StreamingModel::perform_streaming_inference_multi(const int8_t *features, u
   }
   if (!ok) {
     std::fill(was_new + 1, was_new + channels, false);
+    std::fill(events + 1, events + channels, DetectionEvent{});
     this->fallback_to_primary_("secondary inference failed");
   }
   return true;
@@ -350,6 +369,7 @@ void StreamingModel::reset_all_probabilities() {
       auto &channel = this->bank_->channels[i];
       std::memset(channel.probabilities, 0, this->sliding_window_size_);
       channel.ignore = -MIN_SLICES_BEFORE_DETECTION;
+      channel.pending = false;
     }
   }
 }
