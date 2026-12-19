@@ -112,7 +112,8 @@ delete only `wake_filter` from the list and rebuild.
 1. Place the device where you use it, turn on wake-word detection and
    unmute the speaker and microphones. Set a comfortable listening volume.
    Wait for calls, playback, timers and Assist to finish.
-2. Open **Options > Voice > Wake filter calibration** and press **Start**.
+2. Open **Options > Voice Assistant > Wake filter calibration** and press
+   **Start**. Earlier firmware labels this section **Voice**.
    In Home Assistant, press **Calibrate wake filter (plays sound)** instead.
    Both controls start the same operation on the device.
 3. **Two sounds will play.** Keep the room quiet for about 25 seconds.
