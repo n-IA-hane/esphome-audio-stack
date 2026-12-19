@@ -76,8 +76,11 @@ inline void heap_caps_free(void *p){std::free(p);}
 size_t returned_bytes;
 int frames=512;
 int calls=0;
+int creates=0;
+int expected_length=4;
 afe_aec_handle_t *afe_aec_create(const char *layout,int filter_length,afe_type_t,afe_mode_t) {
-  assert(std::strcmp(layout,"MR")==0 && filter_length==4);
+  ++creates;
+  assert(std::strcmp(layout,"MR")==0 && filter_length==expected_length);
   return new int(frames);
 }
 int afe_aec_get_chunksize(afe_aec_handle_t *h) {return *static_cast<int *>(h);}
@@ -102,7 +105,45 @@ struct ESPAudioStack {
  void run_processor_(AudioTaskCtx&);
 };
 """ + method(pipeline, "void ESPAudioStack::run_processor_(") + r"""
+void check_filter_lengths() {
+  for (int length : {6,1,3,5,7,2,4,8}) {
+    expected_length=length;
+    const bool valid=length==2 || length==4 || length==8;
+    for (int mode : {0,1,5,6}) {
+      esphome::esp_aec::EspAec processor;
+      processor.set_mode(mode);
+      processor.set_filter_length(length);
+      const int before=creates;
+      processor.setup();
+      assert(processor.is_initialized()==valid && processor.failed==!valid);
+      assert(creates==before+int(valid));
+    }
+
+    // Both VoIP modes use a different backend. A rejected switch to SR
+    // or FD must leave the live VoIP handle, frame size and revision intact.
+    frames=256;
+    esphome::esp_aec::EspAec processor;
+    processor.set_mode(3);
+    processor.set_filter_length(length);
+    processor.setup();
+    assert(processor.is_initialized() && processor.reconfigure(1,1));
+    const int before=creates;
+    frames=512;
+    for (int type : {0,2}) {
+      for (int cost : {0,1}) {
+        assert(processor.reconfigure(type,cost)==valid);
+        if (!valid) {
+          assert(creates==before && processor.is_initialized() && processor.get_mode()==4);
+          assert(processor.frame_spec().input_samples==256 && processor.frame_spec_revision()==0);
+        }
+      }
+    }
+  }
+  expected_length=4;
+}
+
 int main() {
+ check_filter_lengths();
  esphome::esp_aec::EspAec processor;
  processor.setup();
  assert(!processor.failed && processor.is_initialized());

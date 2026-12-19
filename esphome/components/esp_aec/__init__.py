@@ -3,16 +3,12 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-import logging
-
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import psram
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_SAMPLE_RATE, Framework
 from esphome.core import CORE
-
-_LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@n-IA-hane"]
 DEPENDENCIES = ["esp32"]
@@ -30,15 +26,18 @@ def _validate_esp32_variant(config):
             raise cv.Invalid(
                 f"esp_aec requires {' or '.join(_AEC_SUPPORTED_VARIANTS)}, got {variant}"
             )
-        # A reported stall precedes the first frame, so warn before flashing.
-        # The SDK documents a recommendation, not a power-of-two restriction.
-        if (variant == "ESP32S3" and config[CONF_MODE] == "sr_low_cost"
-                and config[CONF_FILTER_LENGTH] == 6):
-            _LOGGER.warning(
-                "Onju Voice users reported an audio stall with ESP-SR 2.6.0, "
-                "sr_low_cost and filter_length: 6. Use a known working length "
-                "on that board, such as 4. See esphome-audio-stack issue #18"
-            )
+    return config
+
+
+def _validate_filter_length(config):
+    # ESP-SR 2.6.x SR/FD uses a two-frame window and a real FFT of
+    # filter_length * 512 points. VoIP uses a separate engine.
+    if config[CONF_MODE].startswith(("sr_", "fd_")) and config[CONF_FILTER_LENGTH] not in (2, 4, 8):
+        raise cv.Invalid(
+            f"filter_length must be 2, 4 or 8 for {config[CONF_MODE]}. "
+            "ESP-SR requires room for two frames and a power-of-two FFT size.",
+            path=[CONF_FILTER_LENGTH],
+        )
     return config
 
 
@@ -76,6 +75,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_esp32_variant,
+    _validate_filter_length,
 )
 
 

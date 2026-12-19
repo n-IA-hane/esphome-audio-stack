@@ -56,6 +56,17 @@ static bool is_high_perf_mode(int m) {
   return m == AEC_MODE_SR_HIGH_PERF || m == 4 /* VOIP_HIGH_PERF */ || m == 6 /* FD_HIGH_PERF (esp-sr 2.4+) */;
 }
 
+// ESP-SR 2.6.x SR and FD stage two frames in a filter_length * 512 point
+// real FFT. A VoIP configuration can switch to either engine at runtime.
+static bool validate_filter_length(int mode, int length) {
+  const bool voip = mode == 3 /* VOIP_LOW_COST */ || mode == 4 /* VOIP_HIGH_PERF */;
+  if (voip ? (length >= 1 && length <= 8) : (length == 2 || length == 4 || length == 8))
+    return true;
+  ESP_LOGE(TAG, "Invalid filter_length=%d for %s. Use %s.", length, EspAec::get_mode_name(mode),
+           voip ? "1 to 8" : "2, 4 or 8");
+  return false;
+}
+
 const char *EspAec::get_mode_name(int mode) {
   switch (mode) {
     case AEC_MODE_SR_LOW_COST:
@@ -76,6 +87,10 @@ const char *EspAec::get_mode_name(int mode) {
 }
 
 void EspAec::setup() {
+  if (!validate_filter_length(this->mode_, this->filter_length_)) {
+    this->mark_failed();
+    return;
+  }
   this->handle_mutex_ = xSemaphoreCreateMutex();
   if (this->handle_mutex_ == nullptr) {
     ESP_LOGE(TAG, "Failed to create handle_mutex_");
@@ -236,6 +251,8 @@ bool EspAec::reconfigure(int type, int mode) {
 }
 
 bool EspAec::reinit_(int new_mode) {
+  if (!validate_filter_length(new_mode, this->filter_length_))
+    return false;
   if (new_mode == this->mode_) {
     ESP_LOGD(TAG, "AEC mode already %s; skipping reinit", get_mode_name(new_mode));
     return true;

@@ -124,26 +124,48 @@ def test_optional_feature_composition(tmp_path, variant):
             )
 
 
-@pytest.mark.parametrize("mode,length,warn", [
-    ("sr_low_cost", 6, True),
-    ("sr_low_cost", 4, False),
-    ("sr_low_cost", 8, False),
-    ("sr_high_perf", 6, False),
-    ("sr_high_perf", 8, False),
-])
-def test_reported_onju_stall_warns_during_validation_without_forcing_a_new_length(tmp_path, mode, length, warn):
-    config = (ROOT / "examples/05-stereo-i2s-downmix.yaml").read_text()
-    config = config.replace("github://n-IA-hane/esphome-audio-stack@main", str(ROOT / "esphome/components"))
-    config = config.replace("!secret wifi_ssid", "test-network").replace("!secret wifi_password", "test-password")
-    config = config.replace("aec_reference: previous_frame", "aec_reference: ring_buffer")
-    config = config.replace("mode: fd_low_cost", f"mode: {mode}\n  filter_length: {length}")
+@pytest.mark.parametrize(
+    "board,mode,length,valid",
+    [
+        ("s3", "sr_low_cost", 6, False),  # Onju Voice, issue #18
+        ("s3", "sr_low_cost", 4, True),
+        ("s3", "sr_low_cost", 8, True),
+        ("s3", "sr_high_perf", 6, False),
+        ("s3", "sr_high_perf", 8, True),
+        ("s3", "fd_low_cost", 1, False),
+        ("s3", "fd_high_perf", 2, True),
+        ("s3", "voip_low_cost", 6, True),
+        ("p4", "fd_high_perf", 5, False),
+        ("p4", "sr_low_cost", 3, False),
+        ("p4", "sr_high_perf", 7, False),
+        ("p4", "voip_high_perf", 1, True),
+    ],
+)
+def test_standalone_aec_filter_length_matches_engine(tmp_path, board, mode, length, valid):
+    if board == "s3":
+        config = (ROOT / "examples/05-stereo-i2s-downmix.yaml").read_text()
+        config = config.replace("github://n-IA-hane/esphome-audio-stack@main", str(ROOT / "esphome/components"))
+        config = config.replace("!secret wifi_ssid", "test-network").replace("!secret wifi_password", "test-password")
+        config = config.replace("aec_reference: previous_frame", "aec_reference: ring_buffer")
+        config = config.replace("mode: fd_low_cost", f"mode: {mode}\n  filter_length: {length}")
+    else:
+        config = (ROOT / "tests/components/esp_aec/test.esp32-p4-idf.yaml").read_text()
+        config = config.replace("mode: sr_low_cost", f"mode: {mode}").replace("filter_length: 4", f"filter_length: {length}")
+        config += f"""
+external_components:
+  - source: {ROOT / 'esphome/components'}
+    components: [esp_audio_stack, esp_aec]
+"""
     path = tmp_path / "device.yaml"
     path.write_text(config)
     result = subprocess.run([sys.executable, "-m", "esphome", "config", str(path)],
                             capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    assert ("esphome-audio-stack issue #18" in result.stderr) is warn
-    assert f"filter_length: {length}" in result.stdout
+    if valid:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"filter_length: {length}" in result.stdout
+    else:
+        assert result.returncode != 0
+        assert "filter_length must be 2, 4 or 8" in result.stdout + result.stderr
 
 
 def test_p4_pre_v3_afe_manifest(tmp_path):

@@ -366,7 +366,7 @@ esp_aec:                         # <-- Optional standalone echo canceller.
   id: aec                        # <-- Bind with esp_audio_stack.processor_id: aec.
   sample_rate: 16000             # <-- Matches output_sample_rate, not the 48 kHz bus.
   mode: sr_low_cost              # <-- Speech/wake-word-oriented starting profile.
-  filter_length: 4               # <-- ESP-SR tuning parameter (1-8), not milliseconds.
+  filter_length: 4               # <-- Use 2, 4 or 8 for SR and FD. VoIP accepts 1 to 8.
 ```
 
 Use `output_sample_rate: 16000` if the bus runs faster: the processor works at

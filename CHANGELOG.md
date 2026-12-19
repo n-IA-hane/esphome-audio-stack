@@ -2,6 +2,11 @@
 
 ## 2026.12.2-dev
 
+- **Configuration change for standalone AEC.** Use `filter_length` 2, 4 or 8
+  for SR and FD modes. Validation now rejects incompatible lengths before
+  flashing, including the [Onju Voice startup stall with 6](https://github.com/n-IA-hane/esphome-audio-stack/issues/18).
+  Runtime switches from VoIP to SR or FD keep the active mode on rejection.
+  The default remains 4.
 - Preserve the hardware codec's own volume curve at startup when
   `master_volume_min_db` is omitted. Explicit volume curves still apply.
   This changes some low volume steps on the ES8311 and leaves the maximum

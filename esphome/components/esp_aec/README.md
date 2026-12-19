@@ -69,7 +69,7 @@ esp_audio_stack:
 |--------|------|---------|-------------|
 | `id` | ID | auto-generated | Explicit component identifier for `esp_audio_stack.processor_id`. |
 | `sample_rate` | int | 16000 | Must match the sample rate of the consumer. esp-sr's AEC only accepts 16 kHz frames; the upstream component is expected to rate-convert from the I²S bus rate when needed. |
-| `filter_length` | int | 4 | ESP-SR filter-length parameter, range 1 to 8. The library supplies the frame shape for each engine at runtime, so do not treat one value as a universal millisecond duration. Increase only after measuring echo-tail coverage and heap headroom on the target. |
+| `filter_length` | int | 4 | SR and FD accept 2, 4 or 8. VoIP accepts 1 to 8. Use a value compatible with every mode you plan to select. Measure echo-tail coverage and heap headroom on the target before increasing it. |
 | `mode` | string | `sr_low_cost` | AEC algorithm. Use **SR modes** for assistant/wake-word input. **FD** and **VOIP modes** are communications-oriented alternatives; measure near-end speech and echo on the actual device. |
 
 ## AEC modes
@@ -217,21 +217,24 @@ To mute AEC chatter without losing project-wide DEBUG: `logger.logs.esp_aec: INF
 
 - Sample rate is fixed at 16 kHz (the rate esp-sr's AEC expects). When the I²S bus runs faster, the upstream component must rate-convert; `esp_audio_stack` does this with Espressif's `esp_ae_rate_cvt`.
 - Mode changes (`sr_low_cost` vs `sr_high_perf` vs `voip_*` vs `fd_*`) require a handle rebuild, which causes a short audio gap. Do not change mode while real-time audio is streaming.
-- `filter_length` is configured from YAML and retained across runtime mode
-  rebuilds. Longer filters may improve echo-tail coverage at the cost of CPU
-  and memory.
+- `filter_length` is retained across runtime mode changes. Switching from
+  VoIP to SR or FD with an incompatible length leaves VoIP running.
+  Longer SR and FD filters may improve echo-tail coverage at the cost of
+  CPU and memory.
 - The `sr_high_perf` mode needs a contiguous DMA-capable internal allocation. On a fragmented heap the pre-flight check refuses the switch and logs a warning; the device keeps running on the previous mode.
 
 ## Troubleshooting
 
-**Onju Voice stalls before the first audio frame.**
-On ESP32-S3, configuration validation warns about the combination of
-`sr_low_cost` and `filter_length: 6`. The [Onju Voice report](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)
-describes two stalls and a heap assertion on the next reboot with ESP-SR
-2.6.0. Keep a working configuration on affected hardware. The reporter
-confirmed lengths 4 and 8 worked. The [ESP-SR guide](https://docs.espressif.com/projects/esp-sr/en/latest/esp32/acoustic_echo_cancellation/README.html)
-recommends 4. The cause of the stall remains unconfirmed. The warning leaves
-the configured value unchanged and covers the configured startup mode only.
+**Configuration rejects `filter_length: 6`.**
+Start with 4 or keep a working value of 2 or 8. ESP-SR 2.6.2 uses a
+two-frame window for SR and FD, with a real FFT of `512 * filter_length`
+points. The [FFT API](https://github.com/espressif/esp-dl/blob/1ab1e264d4270bfad6a45760ea19273dca0cedfc/tools/dl_fft/dl_rfft.h#L88-L97)
+requires a power of two. Length 1 leaves too little room for both frames.
+
+Length 6 requests 3072 points. In `dl_fft` 0.8.0 the low-cost path can
+stall on the first frame when the [bit reversal loop](https://github.com/espressif/esp-dl/blob/1ab1e264d4270bfad6a45760ea19273dca0cedfc/tools/dl_fft/base/dl_fft_base.c#L100-L130)
+receives 1536 complex points. The [Onju Voice report](https://github.com/n-IA-hane/esphome-audio-stack/issues/18)
+also describes a heap assertion during shutdown. Its cause remains unconfirmed.
 
 **Echo cancellation does nothing.**
 Make sure `esp_audio_stack` actually links `processor_id: aec_processor`. The
