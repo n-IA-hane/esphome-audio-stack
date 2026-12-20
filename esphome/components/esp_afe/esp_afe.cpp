@@ -906,9 +906,9 @@ void EspAfe::set_processing_active(bool active) {
   uint32_t next;
   do {
     if (((previous & 1U) != 0) == active) {
-      // A failed explicit acquisition may retry; unchanged live consumers do
-      // not rebuild or wake the owner every frame.
-      if (!active || this->processing_active_.load(std::memory_order_acquire) ||
+      // Startup can publish active after a stop advanced the requested epoch.
+      // If retirement then timed out, the old manager cannot satisfy a retry.
+      if (!active || this->processing_owner_current_() ||
           this->activity_pending_.load(std::memory_order_acquire) ||
           this->reconfigure_busy_.load(std::memory_order_acquire)) return;
       break;

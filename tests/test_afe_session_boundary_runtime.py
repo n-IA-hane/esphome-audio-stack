@@ -86,11 +86,12 @@ def test_drain_rechecks_ownership_within_original_timeout(session_binary, scenar
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("scenario", range(10), ids=[
+@pytest.mark.parametrize("scenario", [*range(10), 29], ids=[
     "old-fetch-after-reacquisition", "cancel-during-retirement", "persistent-consumer",
     "failed-rebuild-explicit-retry", "mode-request-during-process-drain",
     "drain-timeout-preserves-owner", "stop-while-idle", "worker-allocation-failure",
     "acquisition-request-before-setup", "repeated-consumer-edges-during-retirement",
+    "drain-timeout-after-restart-during-start",
 ])
 def test_afe_acquisition_retires_old_fetch_before_reopening(session_binary, scenario):
     result = subprocess.run(

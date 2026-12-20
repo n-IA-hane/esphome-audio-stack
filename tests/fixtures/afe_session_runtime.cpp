@@ -340,6 +340,8 @@ int main(int argc,char **argv){
   assert(caps_deletions==(scenario==14||!configSUPPORT_STATIC_ALLOCATION?0U:1U));
   return 0;
  }
+ const bool restart_during_start = scenario==29;
+ if(restart_during_start)scenario=5;
  if(scenario>=16){
   afe.continuous_vad_=scenario!=19;afe.setup();assert(!afe.failed);
   const bool during_start=scenario==28;
@@ -386,6 +388,9 @@ int main(int argc,char **argv){
  if(scenario==7){assert(afe.failed&&managers_created==1&&managers_destroyed==1&&workers==0);owner.reset();for(auto &t:fetch_threads)t->thread.join();return 0;}
  assert(!afe.failed);
  if(scenario==6){afe.set_processing_active(false);assert(managers_created==1&&!afe.processing_active_);owner.reset();assert(managers_destroyed==1&&owners_deleted==1);for(auto &t:fetch_threads)t->thread.join();return 0;}
+ // Hold the first start after fetch wakes and before active is published.
+ std::promise<void> initial_resume;
+ if(restart_during_start)afe.afe_manager_->ctrl_events->resume_after_run=initial_resume.get_future();
  afe.set_processing_active(true);
  until([&]{return afe.afe_manager_&&afe.afe_manager_->afe_data->entered.load();});
  auto *old=afe.afe_manager_;
@@ -398,7 +403,15 @@ int main(int argc,char **argv){
   if(scenario==9){until([&]{return destroying>=1;});for(unsigned i=0;i<100;++i){afe.set_processing_active(false);afe.set_processing_active(true);}assert(managers_created==1);}
   if(scenario==3)fail_build=true;
   if(scenario==4){until([&]{return afe.process_drain_waiter_.load()!=nullptr;});assert(afe.request_reinit_by_name("VC_HIGH_PERF"));afe.clear_process_busy_();}
-  if(scenario==5){until([&]{return !afe.reconfigure_busy_.load()&&!afe.activity_pending_.load();});assert(!afe.last_reconfigure_ok_&&managers_destroyed==0&&managers_created==1);afe.clear_process_busy_();afe.set_processing_active(true);until([&]{return destroying>=1;});}
+  if(scenario==5){
+   if(restart_during_start)initial_resume.set_value();
+   until([&]{return afe.is_reconfigure_idle();});
+   assert(!afe.last_reconfigure_ok_&&managers_destroyed==0&&managers_created==1);
+   assert(!afe.processing_owner_current_());
+   afe.clear_process_busy_();
+   afe.set_processing_active(true);
+   until([&]{return destroying>=1;});
+  }
   release_fetch(old);
   until([&]{return completed_fetches>=1;});
   until([&]{return !afe.reconfigure_busy_.load()&&!afe.activity_pending_.load();});
