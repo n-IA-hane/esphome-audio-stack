@@ -631,3 +631,93 @@ int main() {
 """
     )
     compile_run(tmp_path, code, "-DUSE_ESP_AUDIO_STACK_WAKE_FILTER")
+
+
+def test_software_reference_prepares_sdk_history_before_first_speaker_period(tmp_path):
+    """Model a lazy SDK buffer and check the production preparation and TX paths."""
+    header = (COMPONENT / "esp_audio_stack.h").read_text()
+    source = (COMPONENT / "audio_effects_rate_converter.cpp").read_text()
+    pipeline = (COMPONENT / "audio_pipeline.cpp").read_text()
+    fixture = (ROOT / "tests/fixtures/rate_conversion.cpp").read_text()
+    fixture = fixture.replace(
+        "int esp_ae_rate_cvt_reset(esp_ae_rate_cvt_handle_t){return 0;}",
+        """bool history=false, reset_error=false, realtime=false;
+unsigned growth=0, resets=0;
+int esp_ae_rate_cvt_reset(esp_ae_rate_cvt_handle_t){
+  ++resets; history=false; return reset_error ? -1 : 0;
+}""",
+    ).replace(
+        "++interleaved_rate_calls;",
+        """++interleaved_rate_calls;
+  if (!growth) {
+    if (realtime) return -3;
+    ++growth;
+    for (size_t i=0;i<n;++i) assert(static_cast<int16_t*>(in)[i]==0);
+  }
+  history=true;""",
+    )
+    declarations = header[header.index("class AudioEffectsRateConverterImpl;"):header.index("/// Full-duplex I2S")]
+    implementation = source[source.index("namespace {"):source.index("#endif  // esp-audio-libs headers available")]
+    code = fixture + "\n#include <memory>\n#include <atomic>\n" + declarations + implementation + r"""
+struct AudioTaskCtx {
+  size_t bus_frame_size=768, input_frame_bytes=512;
+  bool use_stereo_aec_ref=false, use_tdm_ref=false, processor_enabled=true;
+};
+struct ESPAudioStack {
+  AudioEffectsRateConverter play_ref_rate_converter_;
+  int16_t prealloc_spk_buffer_[768], prealloc_spk_ref_buffer_[256], direct_aec_ref_[256];
+  bool direct_aec_ref_valid_=false, error=false;
+  std::atomic<bool> audio_stack_running_{true};
+  void set_i2s_error_(bool value) { error=value; }
+  void fail_audio_session_(const char *);
+  void save_tx_reference_(AudioTaskCtx &, const int16_t *);
+  bool prepare(AudioTaskCtx &ctx, bool processor_buffers_needed=true) {
+""" + method(pipeline, "auto prepare_rate_converters =") + r""";
+    return prepare_rate_converters();
+  }
+};
+""" + method(pipeline, "void ESPAudioStack::save_tx_reference_(") + "\n" + method(
+        pipeline, "void ESPAudioStack::fail_audio_session_("
+    ) + r"""
+int main() {
+  AudioTaskCtx c;
+  for(unsigned extra : {0u, 128u}) {
+    ESPAudioStack s;
+    rate_extra=extra; growth=resets=0; realtime=history=false;
+    s.play_ref_rate_converter_.init(3,48000,16000);
+    std::fill_n(s.prealloc_spk_buffer_,768,123);
+    std::fill_n(s.direct_aec_ref_,256,456);
+    c.use_tdm_ref=true; assert(s.prepare(c)); c.use_tdm_ref=false;
+    c.use_stereo_aec_ref=true; assert(s.prepare(c)); c.use_stereo_aec_ref=false;
+    assert(s.prepare(c,false) && growth==0);
+    assert(s.prepare(c));
+    // Only the existing output-capacity adapter may allocate wrapper memory.
+    assert(live_bytes()==(extra ? (256+extra)*sizeof(int16_t) : 0));
+    for(auto sample : s.direct_aec_ref_) assert(sample==456);
+    const auto allocations_before=allocation_calls;
+    realtime=true;
+    int16_t speech[768];
+    std::fill_n(speech,768,321);
+    assert(!history && !s.direct_aec_ref_valid_);
+    s.save_tx_reference_(c,speech);
+    assert(s.direct_aec_ref_valid_ && !s.error && s.audio_stack_running_);
+    assert(growth==1 && resets==1 && allocation_calls==allocations_before);
+    for(auto sample : s.direct_aec_ref_) assert(sample==321);
+    rate_process_failure=true;
+    s.save_tx_reference_(c,speech);
+    assert(!s.direct_aec_ref_valid_ && s.error && !s.audio_stack_running_);
+    realtime=false;
+    assert(!s.prepare(c));
+    rate_process_failure=false;
+    reset_error=true; assert(!s.prepare(c)); reset_error=false;
+    assert(s.prepare(c) && !history);
+  }
+  assert(allocations.empty());
+  ESPAudioStack bypass;
+  bypass.play_ref_rate_converter_.init(1,16000,16000);
+  const auto before=interleaved_rate_calls;
+  c.bus_frame_size=256;
+  assert(bypass.prepare(c) && before==interleaved_rate_calls);
+}
+"""
+    compile_run(tmp_path, code, "-DUSE_ESP_AUDIO_STACK_MONO_REF")

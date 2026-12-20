@@ -148,11 +148,14 @@ class RateCvtHandle {
     this->perf_type_ = normalized_perf;
   }
 
-  void reset() {
+  bool reset() {
     // Only the audio owner calls init/reset between sessions, never while
     // process() is using the handle. Preserve the allocated filter state.
-    if (this->handle_ != nullptr && esp_ae_rate_cvt_reset(this->handle_) != ESP_AE_ERR_OK)
+    if (this->handle_ != nullptr && esp_ae_rate_cvt_reset(this->handle_) != ESP_AE_ERR_OK) {
       this->close_handle_();
+      return false;
+    }
+    return true;
   }
   bool passthrough() const { return this->ratio_ <= 1; }
 
@@ -270,6 +273,20 @@ class AudioEffectsRateConverterImpl {
   }
 
   void reset() { this->rate_cvt_.reset(); }
+
+#ifdef USE_ESP_AUDIO_STACK_MONO_REF
+  bool prepare_reference(int16_t *input, int16_t *output, size_t in_count) {
+    if (this->rate_cvt_.passthrough())
+      return true;
+    if (input == nullptr || output == nullptr || !this->prepare(in_count, false))
+      return false;
+    // esp_audio_effects may grow the decimator input buffer during process().
+    // Exercise the real frame size before TX, then discard the FIR history.
+    memset(input, 0, in_count * sizeof(int16_t));
+    const bool converted = this->process(input, output, in_count);
+    return this->rate_cvt_.reset() && converted;
+  }
+#endif
 
   bool prepare(size_t in_count, bool source_32bit) {
     if (source_32bit) {
@@ -544,6 +561,11 @@ void AudioEffectsRateConverter::reset() { this->impl_->reset(); }
 bool AudioEffectsRateConverter::prepare(size_t in_count, bool source_32bit) {
   return this->impl_->prepare(in_count, source_32bit);
 }
+#ifdef USE_ESP_AUDIO_STACK_MONO_REF
+bool AudioEffectsRateConverter::prepare_reference(int16_t *input, int16_t *output, size_t in_count) {
+  return this->impl_->prepare_reference(input, output, in_count);
+}
+#endif
 bool AudioEffectsRateConverter::process(const int16_t *in, int16_t *out, size_t in_count) {
   return this->impl_->process(in, out, in_count);
 }

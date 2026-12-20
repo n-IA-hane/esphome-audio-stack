@@ -170,10 +170,10 @@ bool ESPAudioStack::allocate_audio_buffers_(AudioTaskCtx &ctx) {
 #ifdef USE_ESP_AUDIO_STACK_MONO_REF
     (void) rx_prepared;
     if (ready && processor_buffers_needed && !ctx.use_stereo_aec_ref && !ctx.use_tdm_ref) {
-      // No-codec / software-reference AEC converts the TX speaker frame into
-      // direct_aec_ref_. Keep that converter hot before speaker playback
-      // starts.
-      ready = this->play_ref_rate_converter_.prepare(ctx.bus_frame_size);
+      // These buffers are idle until the session starts. Keep the silent
+      // preparation period out of both the reference ring and previous frame.
+      ready = this->play_ref_rate_converter_.prepare_reference(
+          this->prealloc_spk_buffer_, this->prealloc_spk_ref_buffer_, ctx.bus_frame_size);
     }
 #if defined(USE_ESP_AUDIO_STACK_STEREO_TX)
     if (ready && required.tx_ref_mono_bytes > 0 && this->tx_ref_ch_cvt_handle_ == nullptr) {

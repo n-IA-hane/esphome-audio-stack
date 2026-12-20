@@ -128,6 +128,10 @@ class AudioEffectsRateConverter {
   bool process(const int16_t *in, int16_t *out, size_t in_count);
   // Preallocate scratch and open the Espressif converter before the first realtime frame.
   bool prepare(size_t in_count, bool source_32bit = false);
+#ifdef USE_ESP_AUDIO_STACK_MONO_REF
+  // Borrow the idle speaker and processor buffers for a full silent reference period.
+  bool prepare_reference(int16_t *input, int16_t *output, size_t in_count);
+#endif
   // Strided int16 input: deinterleave into scratch, then rate-convert.
   bool process_strided(const int16_t *in, int16_t *out, size_t out_count, size_t stride, size_t offset);
   // Strided int32 input with inline >>16 downshift.
