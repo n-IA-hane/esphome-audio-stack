@@ -1,6 +1,10 @@
 # Changelog
 
-## 2026.12.2-dev
+## 2026.12.2
+
+- Retry microphone acquisition if an earlier AFE start completes after its
+  caller has timed out. Prepare software echo reference history before
+  playback starts.
 
 - **Configuration change for standalone AEC.** Use `filter_length` 2, 4 or 8
   for SR and FD modes. Validation now rejects incompatible lengths before

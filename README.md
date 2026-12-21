@@ -4,8 +4,8 @@
 
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
-**Stable release [2026.12.1](CHANGELOG.md#2026121).** See the
-[upgrade steps](#upgrading-from-2026120-to-2026121).
+**Stable release [2026.12.2](CHANGELOG.md#2026122).** See the
+[upgrade steps](#upgrading-from-2026121-to-2026122).
 
 **Capture the microphone and play the speaker at the same time, even on a
 single shared I2S bus. Feed echo-cancelled microphone audio to Micro Wake Word,
@@ -1099,6 +1099,14 @@ live in [Intercom](https://github.com/n-IA-hane/esphome-intercom/tree/main/yamls
 - [ESP-SR AFE: channel roles and processing](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 - [ESP-SR AEC: microphone and playback reference](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
 
+## Upgrading from 2026.12.1 to 2026.12.2
+
+If you use standalone `esp_aec` in SR or FD mode, choose a `filter_length` of
+2, 4 or 8. The default is still 4. VoIP mode accepts 1 through 8.
+If you leave `master_volume_min_db` unset, the hardware codec keeps its own
+volume curve. On the ES8311, check the first few volume steps after updating.
+The maximum level stays the same.
+
 ## Upgrading from 2026.12.0 to 2026.12.1
 
 1. Install ESPHome **2026.12.0 or newer**, refresh the external components and rebuild.
@@ -1189,7 +1197,7 @@ and is exercised on real ES8311, ES7210/ES8311, ESP32-S3 and ESP32-P4 hardware.
 `SOURCE.md` records the initial extraction provenance; later repository commits
 are tracked by this repository's own history.
 
-Audio Stack 2026.12.1 selects the following dependencies.
+Audio Stack 2026.12.2 selects the following dependencies.
 
 - Hardware codecs use `esp_codec_dev` `2.0.0-beta5`.
 - Conversion uses `esp_audio_effects` `1.4.6`. ESP32-P4 engineering samples
