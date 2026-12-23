@@ -324,11 +324,14 @@ def _post_agc_required(config):
     return support is True or (support == "auto" and requested)
 
 
-def _final_validate_post_agc(config):
+def _final_validate_sr3(config):
+    needs_v3 = config[CONF_AECNET1] or config[CONF_TYPE] == "far_field" or CONF_MIC_SPACING_MM in config
+    if not needs_v3:
+        return config
+
     from esphome.components.esp_audio_stack.esp_sr import is_legacy_p4
 
-    needs_v3 = config[CONF_AECNET1] or config[CONF_TYPE] == "far_field" or CONF_MIC_SPACING_MM in config
-    if needs_v3 and is_legacy_p4(fv.full_config.get()):
+    if is_legacy_p4(fv.full_config.get()):
         raise cv.Invalid("far_field, aecnet1 and mic_spacing_mm need ESP-SR 3. "
                          "ESP32-P4 engineering samples use ESP-SR 2.6.2.")
     if config[CONF_AECNET1] and any(
@@ -336,7 +339,10 @@ def _final_validate_post_agc(config):
         for item in fv.full_config.get().get("switch", [])
     ):
         raise cv.Invalid("Remove the esp_afe ns switch. AECNet1 includes noise suppression.")
+    return config
 
+
+def _final_validate_wakenet(config):
     if wake := config.get(CONF_WAKENET):
         full = fv.full_config.get()
         mic = next((m for m in full.get("microphone", []) if m[CONF_ID] == wake[CONF_MICROPHONE]), {})
@@ -349,11 +355,15 @@ def _final_validate_post_agc(config):
             for stack in stacks
         ):
             raise cv.Invalid("wakenet requires the ordinary microphone on the Audio Stack using this esp_afe")
+    return config
+
+
+def _final_validate_post_agc(config):
     config[CONF_POST_AFE_AGC_SUPPORT] = _post_agc_required(config)
     return config
 
 
-FINAL_VALIDATE_SCHEMA = _final_validate_post_agc
+FINAL_VALIDATE_SCHEMA = cv.All(_final_validate_sr3, _final_validate_wakenet, _final_validate_post_agc)
 
 
 def _manager_adapter(source):

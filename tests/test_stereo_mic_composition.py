@@ -11,35 +11,50 @@ from esphome import yaml_util
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('example', [
+FIRMWARE_CASES = (
     '04-dual-mic-downmix', '05-stereo-i2s-downmix',
     '06-dual-mic-afe-bss', '07-stereo-i2s-afe-bss',
-])
+    's3-aecnet1', 'p4-aecnet1', 'p4-engineering-sample',
+)
+
+
+@pytest.mark.parametrize('example', FIRMWARE_CASES)
 def test_optional_firmware_ci_loads_the_exact_checkout(tmp_path, example):
     """Execute the workflow's native local-source validation, without compiling."""
     workflow = yaml_util.load_yaml(ROOT / '.github/workflows/ci.yml')
     job = workflow['jobs']['optional-audio-firmware']
-    assert set(job['strategy']['matrix']['example']) == {
-        '04-dual-mic-downmix', '05-stereo-i2s-downmix',
-        '06-dual-mic-afe-bss', '07-stereo-i2s-afe-bss',
-    }
+    assert sorted(job['strategy']['matrix']['example']) == sorted(FIRMWARE_CASES)
     step = next(step for step in job['steps']
         if step.get('name') == 'Prepare the selected example from the checked-out source')
     script = step['run'].split("python - <<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
     environment = {**os.environ, 'GITHUB_WORKSPACE': str(ROOT), 'EXAMPLE': example,
         'GITHUB_SHA': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'RUNNER_TEMP': str(tmp_path), 'GITHUB_ENV': str(tmp_path / 'environment')}
-    original = (ROOT / 'examples' / (example + '.yaml')).read_bytes()
+    if example.startswith('p4-'):
+        template = ROOT / 'tests/components/esp_afe/test.esp32-p4-gmf-idf.yaml'
+    else:
+        stem = '06-dual-mic-afe-bss' if example == 's3-aecnet1' else example
+        template = ROOT / 'examples' / (stem + '.yaml')
+    original = template.read_bytes()
     result = subprocess.run([sys.executable, '-c', script], cwd=ROOT,
         env=environment, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (ROOT / 'examples' / (example + '.yaml')).read_bytes() == original
+    assert template.read_bytes() == original
     source = json.loads((ROOT / 'test-results/optional-audio-source.json').read_text())
     assert source['head'] == environment['GITHUB_SHA']
+    assert source['example'] == str(template.relative_to(ROOT))
     for name, loaded in source['loaded_components'].items():
         assert Path(loaded['path']) == ROOT / 'esphome/components' / name / '__init__.py'
     path = (tmp_path / 'environment').read_text().strip().removeprefix('CI_CONFIGURATION=')
     configuration = yaml_util.load_yaml(Path(path))
+    afe = configuration.get('esp_afe', {})
+    assert bool(afe.get('aecnet1')) == example.endswith('-aecnet1')
+    if example.endswith('-aecnet1'):
+        assert afe['type'] == 'far_field' and afe['mic_num'] == 2
+        assert afe['mic_spacing_mm'] == (44 if example == 's3-aecnet1' else 50)
+    if example.startswith('p4-'):
+        board = 'esp32-p4-evboard' if example == 'p4-engineering-sample' else 'esp32-p4_r3-evboard'
+        assert configuration['esp32']['board'] == board
     assert configuration['external_components'][0]['source'] == {
         'type': 'local', 'path': str(ROOT / 'esphome/components')}
 

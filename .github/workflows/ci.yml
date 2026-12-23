@@ -130,10 +130,11 @@ jobs:
           directory = Path(os.environ['RUNNER_TEMP']) / 'audio-optional' / variant
           directory.mkdir(parents=True, exist_ok=True)
           configuration = directory / 'device.yaml'
+          local = {'type': 'local', 'path': str(component_root)}
           if variant.startswith('p4-'):
               example = checkout / 'tests/components/esp_afe/test.esp32-p4-gmf-idf.yaml'
               doc = yaml.safe_load(example.read_text())
-              doc['external_components'] = [{'source': str(component_root), 'components': ['esp_audio_stack', 'esp_afe']}]
+              doc['external_components'] = [{'source': local, 'components': ['esp_audio_stack', 'esp_afe']}]
               if variant == 'p4-engineering-sample':
                   doc['esp32']['board'] = 'esp32-p4-evboard'
               else:
@@ -145,7 +146,7 @@ jobs:
               original = example.read_text()
               remote = 'github://n-IA-hane/esphome-audio-stack@main'
               assert original.count(remote) == 1, 'Expected one distributed component source'
-              source = original.replace(remote, json.dumps({'type': 'local', 'path': str(component_root)}))
+              source = original.replace(remote, json.dumps(local))
               if variant == 's3-aecnet1':
                   assert source.count('  type: sr') == 1
                   source = source.replace('  type: sr', '  aecnet1: true\n  mic_spacing_mm: 44\n  type: far_field')
