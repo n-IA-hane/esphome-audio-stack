@@ -128,12 +128,20 @@ def test_offline_cli_never_binds_a_network_socket(tmp_path):
     assert (tmp_path / "analysis.json").exists()
 
 
-def _echo_capture(path, *, defect=None):
+def _echo_capture(path, *, defect=None, delays=(97, 129, 161)):
     import random
 
     rng = random.Random(202612)
     signals = {"reference": [], "processor_input": []}
-    for delay in (97, 129, 161):
+    for delay in delays:
+        if delay == "periodic":
+            for samples in signals.values():
+                samples.extend(([900] * 80 + [0] * 80) * 200)
+            continue
+        if delay is None:
+            for samples in signals.values():
+                samples.extend([0] * 32000)
+            continue
         reference = [rng.randrange(-15000, 15000) for _ in range(32000)]
         signals["reference"].extend(reference)
         signals["processor_input"].extend([0] * (delay * 16) + [-sample // 3 for sample in reference[:-delay * 16]])
@@ -181,3 +189,76 @@ def test_echo_delay_reports_ambiguous_or_silent_windows_without_guessing_a_lag()
     assert tool._echo_window(silence, repeating)["lag_ms"] is None
     assert tool._echo_window(repeating, silence)["reason"] == "weak_match"
     assert tool._echo_window(repeating, repeating)["reason"] == "ambiguous_match"
+
+
+def test_offline_start_comparison_never_pools_inconsistent_or_ambiguous_measurements(tmp_path):
+    captures = {
+        "first": (97, 97),
+        "second": (None, 144, 145, 145),
+        "third": (161, 161),
+        "uncertain": ("periodic", 129),
+        "moving": (97, 129, 161),
+        "quiet": (None, None),
+    }
+    for label, delays in captures.items():
+        _echo_capture(tmp_path / label, delays=delays)
+    previous = tmp_path / "first/analysis.json"
+    previous.write_text('{"previous": true}')
+    result = subprocess.run([sys.executable, str(ROOT / "tools/capture_audio.py"),
+                             "--analyze", "--echo-delay", *captures, "--bind", "invalid.invalid"],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [row["capture"] for row in report["starts"]] == list(captures)
+    assert [row["lag_ms"] for row in report["starts"]] == [97, 145, 161, None, None, None]
+    assert report["starts"][3]["windows"][0]["reason"] == "ambiguous_match"
+    assert report["starts"][3]["reason"] == "insufficient_windows"
+    assert report["starts"][4]["reason"] == "varying_within_start"
+    assert report["starts"][5]["valid_windows"] == 0
+    assert report["measured_starts"] == 3 and report["spread_ms"] == 64
+    assert previous.read_text() == '{"previous": true}'
+    assert list(tmp_path.rglob("analysis.json")) == [previous]
+
+
+def test_comparison_requires_distinct_and_complete_captures(tmp_path):
+    first, second = tmp_path / "one", tmp_path / "two"
+    _echo_capture(first, delays=(97, 97))
+    _echo_capture(second, delays=("periodic", None))
+    assert tool.compare_echo_starts([first, second])["spread_ms"] is None
+    with pytest.raises(ValueError, match="distinct"):
+        tool.compare_echo_starts([first, first / ".." / "one"])
+    damaged = tmp_path / "gap"
+    _echo_capture(damaged, defect="gap")
+    with pytest.raises(ValueError, match="complete capture"):
+        tool.compare_echo_starts([first, damaged])
+    assert not list(tmp_path.rglob("analysis.json"))
+
+
+@pytest.mark.parametrize("damage", ["missing_generation", "different_generation", "negative_timestamps"])
+def test_echo_delay_requires_valid_recorded_periods(tmp_path, damage):
+    _echo_capture(tmp_path, delays=(97, 97))
+    path = tmp_path / "manifest.json"
+    manifest = json.loads(path.read_text())
+    if damage == "missing_generation":
+        del manifest["generation"]
+        for row in manifest["records"]:
+            del row["generation"]
+    elif damage == "different_generation":
+        manifest["records"][-1]["generation"] += 1
+    else:
+        for row in manifest["records"]:
+            row["timestamp_us"] = -1
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="generation|share capture periods"):
+        tool.analyze_capture(tmp_path, echo_delay=True)
+    assert not (tmp_path / "analysis.json").exists()
+
+
+@pytest.mark.parametrize("flags", [[], ["--analyze"], ["--echo-delay"],
+                                   ["--analyze", "--echo-delay", "--metadata", "settings.json"]])
+def test_multiple_destinations_do_not_trigger_live_capture(tmp_path, flags):
+    result = subprocess.run([sys.executable, str(ROOT / "tools/capture_audio.py"), *flags,
+                             "start-1", "start-2", "--bind", "invalid.invalid"],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=5)
+    assert result.returncode == 2 and "--analyze" in result.stderr
+    assert not list(tmp_path.iterdir())

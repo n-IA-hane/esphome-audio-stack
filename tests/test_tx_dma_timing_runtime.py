@@ -212,6 +212,99 @@ def test_ring_handoff_stays_pending_and_software_reference_uses_previous_tx(timi
     assert int(result) == 1
 
 
+@pytest.mark.parametrize("policy", ["previous_frame", "ring_buffer"])
+def test_software_reference_lead_depends_on_pending_clock_silence(tmp_path, speaker_source, policy):
+    """Measure TX-side lead only. RX backlog, converter delay and acoustics are excluded."""
+    pipeline = (COMPONENT / "audio_pipeline.cpp").read_text()
+    extra = r"""
+  struct ReferenceRing {
+    int16_t samples[512]{};
+    size_t bytes = 0;
+    size_t available() const { return bytes; }
+    void write(const void *src, size_t n) {
+      assert(!bytes && n == sizeof(samples));
+      memcpy(samples, src, n);
+      bytes = n;
+    }
+    void read(void *dest, size_t n, unsigned) {
+      assert(bytes == n);
+      memcpy(dest, samples, n);
+      bytes = 0;
+    }
+  } reference;
+  ReferenceRing *aec_ref_ring_buffer_ = &reference;
+  int16_t saved[512]{};
+  int16_t *direct_aec_ref_ = saved;
+  bool direct_aec_ref_valid_ = false;
+  struct Converter {
+    bool process(const int16_t *in, int16_t *out, size_t frames) {
+      // Only a constant marker or silence crosses this zero-delay adapter.
+      assert(frames == 1536);
+      for (size_t i = 0; i < frames / 3; ++i) out[i] = in[i * 3];
+      return true;
+    }
+  } play_ref_rate_converter_;
+  void fail_audio_session_(const char *) { assert(false); }
+  void save_tx_reference_(AudioTaskCtx &, const int16_t *);
+  void fill_mono_aec_reference_(AudioTaskCtx &);
+"""
+    code = speaker_source.replace("struct AudioTaskCtx{", """struct AudioTaskCtx{
+    bool processor_enabled = true, mic_running = true;
+    size_t input_frame_bytes = 1024;
+    int16_t *spk_ref_buffer = nullptr;
+""").replace("  void process_tx_path_(", extra + "  void process_tx_path_(")
+    for signature in ("void ESPAudioStack::save_tx_reference_(", "void ESPAudioStack::fill_mono_aec_reference_("):
+        code += "\n" + method(pipeline, signature)
+    source = tmp_path / "reference.cpp"
+    source.write_text(code + r"""
+int main() {
+  for (bool queued_silence : {false, true}) {
+    now_us = 0;
+    Rig rig;
+    auto &stack = rig.stack;
+    auto &ctx = rig.ctx;
+    constexpr unsigned frames = 1536, bytes = frames * 2;
+    constexpr int period_us = 32000;
+    int16_t reference[512]{}, speaker[frames]{};
+    ctx.use_tdm_bus = false;
+    ctx.bus_frame_size = frames;
+    ctx.speaker_frame_bytes = bytes;
+    ctx.spk_buffer = speaker;
+    ctx.spk_ref_buffer = reference;
+    stack.tx_completion_tracking_active_ = false;
+    stack.sample_rate_ = 48000;
+    stack.tx_logical_frame_size_ = stack.tx_completion_dma_frames_ = frames;
+    stack.tx_completion_dma_buffer_bytes_ = rig.driver.buf_size = bytes;
+    rig.pcm.assign(Rig::N, std::vector<uint8_t>(bytes));
+    assert(stack.prepare_tx_completion_tracking_());
+    stack.tx_completion_tracking_active_ = true;
+    if (queued_silence) stack.process_tx_clock_only_(ctx);
+    stack.fill_mono_aec_reference_(ctx);
+    assert(reference[0] == 0);
+    stack.ring.bytes = bytes;
+    stack.process_tx_path_(ctx);
+    rig.irq();
+    stack.fill_mono_aec_reference_(ctx);
+    assert(reference[0] == 0x5a5a && reference[511] == 0x5a5a);
+    assert(rig.actual_frames == 0 && stack.notified == 0);
+    auto reference_time = now_us;
+    for (unsigned i = 0; i <= Rig::N; ++i) rig.irq();
+    rig.drain();
+    assert(rig.actual_frames == frames && stack.notified == frames);
+    assert(rig.first_actual == stack.notified_timestamp);
+    // The host descriptor timestamp is its last sample, not the onset.
+    printf("%lld\n", static_cast<long long>(rig.first_actual - period_us - reference_time));
+  }
+}
+""")
+    binary = tmp_path / "reference"
+    flag = "RING_REF" if policy == "ring_buffer" else "PREVIOUS_FRAME_REF"
+    subprocess.run(["g++", "-std=c++17", "-DUSE_ESP_AUDIO_STACK_MONO_REF",
+                    f"-DUSE_ESP_AUDIO_STACK_{flag}", source, "-o", binary], check=True)
+    leads = subprocess.check_output([binary], text=True, timeout=5).splitlines()
+    assert list(map(int, leads)) == [32000, 64000]
+
+
 def test_reset_during_refill_does_not_leave_phantom_output(timing_binary):
     result = subprocess.check_output([timing_binary, "384", "0", "reset"], text=True)
     assert int(result) == 0

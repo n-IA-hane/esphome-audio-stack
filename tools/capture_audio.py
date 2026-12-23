@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import socket
+from statistics import median
 import struct
 import wave
 
@@ -286,6 +287,9 @@ def _echo_window(reference, microphone):
 def _echo_delay(destination, analysis, records):
     """Compare only complete, matching reference and processor-input periods."""
     points = ("reference", "processor_input")
+    generation = analysis["capture_generation"]
+    if type(generation) is not int or generation < 0:
+        raise ValueError("echo delay requires a valid capture generation")
     for key in points:
         stream = analysis["streams"].get(key)
         if not stream or (stream["rate"], stream["channels"], stream["bits"]) != (16000, 1, 16):
@@ -297,8 +301,9 @@ def _echo_delay(destination, analysis, records):
         raise ValueError("unpaired reference and processor input")
     for ref, mic in zip(records["reference"], records["processor_input"], strict=True):
         if (ref["position"] != mic["position"] or ref["frames"] != mic["frames"]
-                or any(record.get("generation") != analysis["capture_generation"]
-                       or type(record.get("timestamp_us")) is not int for record in (ref, mic))
+                or any(type(record.get("generation")) is not int or record["generation"] != generation
+                       or type(record.get("timestamp_us")) is not int or record["timestamp_us"] < 0
+                       for record in (ref, mic))
                 or abs(ref["timestamp_us"] - mic["timestamp_us"]) * 32000 >= ref["frames"] * 1000000):
             raise ValueError("reference and processor input do not share capture periods")
     windows = []
@@ -311,7 +316,7 @@ def _echo_delay(destination, analysis, records):
             "max_lag_ms": 250, "windows": windows}
 
 
-def analyze_capture(destination, metadata=None, *, echo_delay=False):
+def _analyze_capture(destination, metadata=None, *, echo_delay=False):
     """Analyze received frames only; zero padding for transport gaps is excluded."""
     destination = Path(destination)
     manifest = json.loads((destination / "manifest.json").read_text())
@@ -366,13 +371,51 @@ def analyze_capture(destination, metadata=None, *, echo_delay=False):
         result["level_comparisons"].append(comparison)
     if echo_delay:
         result["echo_delay"] = _echo_delay(destination, result, grouped)
+    return result
+
+
+def analyze_capture(destination, metadata=None, *, echo_delay=False):
+    """Write a single capture's analysis alongside its WAVs."""
+    destination = Path(destination)
+    result = _analyze_capture(destination, metadata, echo_delay=echo_delay)
     (destination / "analysis.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     return result
 
 
+def compare_echo_starts(destinations):
+    """Compare separately recorded starts without modifying any input directory."""
+    paths = [Path(path).resolve() for path in destinations]
+    if len(paths) < 2 or len(paths) != len(set(paths)):
+        raise ValueError("echo comparison requires at least two distinct capture directories")
+    # One millisecond on either side of the estimate at the analyzer's
+    # resolution. A capture that moves further cannot represent one start.
+    max_span_ms = 2
+    starts = []
+    for path in paths:
+        try:
+            analysis = _analyze_capture(path, echo_delay=True)
+        except (ValueError, OSError, wave.Error) as error:
+            raise ValueError(f"{path.name}: {error}") from error
+        windows = analysis["echo_delay"]["windows"]
+        valid = [window["lag_ms"] for window in windows if window["lag_ms"] is not None]
+        start = {"capture": path.name, "generation": analysis["capture_generation"],
+                 "valid_windows": len(valid), "windows": windows, "lag_ms": None}
+        if len(valid) < 2:
+            start["reason"] = "insufficient_windows"
+        elif max(valid) - min(valid) > max_span_ms:
+            start["reason"] = "varying_within_start"
+        else:
+            start["lag_ms"] = median(valid)
+        starts.append(start)
+    measured = [start["lag_ms"] for start in starts if start["lag_ms"] is not None]
+    return {"starts": starts, "measured_starts": len(measured), "max_within_start_spread_ms": max_span_ms,
+            "spread_ms": max(measured) - min(measured) if len(measured) >= 2 else None}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
+    parser.add_argument("destination", type=Path, nargs="+",
+                        help="capture directory, or several starts to compare with --analyze --echo-delay")
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=19091)
     parser.add_argument("--timeout", type=float, default=135)
@@ -385,15 +428,21 @@ def main():
     args = parser.parse_args()
     if args.echo_delay and not args.analyze:
         parser.error("--echo-delay requires --analyze")
+    if len(args.destination) > 1 and (not args.echo_delay or args.metadata):
+        parser.error("multiple captures require --analyze --echo-delay without --metadata")
     try:
+        if len(args.destination) > 1:
+            print(json.dumps(compare_echo_starts(args.destination), indent=2, allow_nan=False))
+            return
+        destination = args.destination[0]
         metadata = json.loads(args.metadata.read_text()) if args.metadata else None
         if metadata is not None and not isinstance(metadata, dict):
             raise ValueError("metadata must be a JSON object")
         if args.analyze:
-            result = analyze_capture(args.destination, metadata=metadata, echo_delay=args.echo_delay)
-            print(f"Analyzed {len(result['streams'])} PCM streams: {args.destination / 'analysis.json'}")
+            result = analyze_capture(destination, metadata=metadata, echo_delay=args.echo_delay)
+            print(f"Analyzed {len(result['streams'])} PCM streams: {destination / 'analysis.json'}")
             return
-        writer = CaptureWriter(args.destination, metadata=metadata)
+        writer = CaptureWriter(destination, metadata=metadata)
     except (OSError, ValueError, wave.Error) as error:
         raise SystemExit(f"Capture analysis/setup failed: {error}") from error
     try:

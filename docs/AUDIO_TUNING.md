@@ -419,9 +419,41 @@ Try speech with pauses if a steady tone produces several similar peaks.
 The estimate combines buffering and the acoustic path. It cannot isolate
 RX queue age, TX DMA latency or the converter's delay.
 
+#### Compare separate starts offline
+
+Record one playback start per directory. Use the same board, audio settings,
+volume and clip each time. Capture at least four seconds of changing sound
+after playback begins. Pass the directories together to compare starts.
+
+```sh
+python tools/capture_audio.py --analyze --echo-delay \
+  captures/start-01 captures/start-02 captures/start-03 > comparison.json
+```
+
+This reads the original WAVs and manifests without changing the directories
+or their individual reports. The JSON lists each start in command order.
+Inspect `windows` for rejected matches and `valid_windows` for the count used.
+The comparison excludes windows with a null lag. It reports the median
+`lag_ms` for a start only if at least two valid windows agree within a
+2 ms range. This screening rule keeps a changing delay within one recording
+separate from differences between starts. A missing estimate has a `reason`.
+Incomplete or unpaired recordings fail the comparison.
+
+`spread_ms` is the largest start median minus the smallest. For example,
+starts measuring 97, 129 and 161 ms give a spread of 64 ms. Check
+`measured_starts` before interpreting it. Fewer than two measured starts
+give a null spread. Reusing the same capture directory is rejected.
+
 [Onju Voice measurements](https://github.com/n-IA-hane/esphome-audio-stack/issues/19)
 showed different delays across starts on a shared I2S bus. The software
 reference is saved after queuing a TX period. Hardware plays it later.
+In a host test with two DMA descriptors and 32 ms periods, the processor
+read the first marker 32 ms before simulated playback. One additional
+queued period of clock silence increased the lead to 64 ms for both
+`previous_frame` and `ring_buffer`. This isolates the TX queue effect.
+The test excludes RX backlog, converter latency and acoustics. Do not
+apply those numbers as a fixed offset to a real device.
+
 `aec_reference_buffer_ms` requests storage capacity. The ring holds at least
 four processor frames. For 512 samples at 16 kHz, requesting 80 ms allocates
 128 ms. The startup log shows both values. Neither value measures the current
