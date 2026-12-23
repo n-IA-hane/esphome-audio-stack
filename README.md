@@ -4,8 +4,13 @@
 
 *Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
 
-**Stable release [2026.12.1](CHANGELOG.md#2026121).** See the
-[upgrade steps](#upgrading-from-2026120-to-2026121).
+**[Stable 2026.12.2](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.2)**
+| [Changes in 2027.1.0-dev](CHANGELOG.md#202710-dev)
+
+On `dev`, ESP32-S3 and production ESP32-P4 use ESP-SR 3.
+[Check the P4 revision](#choosing-the-right-p4-revision) before building.
+[Neural echo cancellation](esphome/components/esp_afe/README.md#trying-esp-sr-3)
+is available separately and stays off by default.
 
 **Capture the microphone and play the speaker at the same time, even on a
 single shared I2S bus. Feed echo-cancelled microphone audio to Micro Wake Word,
@@ -48,7 +53,7 @@ Word and OTA providers included in ESPHome. This repository supplies the bus,
 codec and optional processing components; it does not override those ESPHome
 providers.
 
-[Previous stable 2026.12.0](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.0)
+[Previous stable 2026.12.1](https://github.com/n-IA-hane/esphome-audio-stack/releases/tag/v2026.12.1)
 | [Changelog](CHANGELOG.md)
 
 **Breaking change in [2026.12.1](CHANGELOG.md#2026121).**
@@ -1189,21 +1194,27 @@ and is exercised on real ES8311, ES7210/ES8311, ESP32-S3 and ESP32-P4 hardware.
 `SOURCE.md` records the initial extraction provenance; later repository commits
 are tracked by this repository's own history.
 
-Audio Stack 2026.12.1 selects the following dependencies.
+### Choosing the right P4 revision
 
-- Hardware codecs use `esp_codec_dev` `2.0.0-beta5`.
-- Conversion uses `esp_audio_effects` `1.4.6`. ESP32-P4 engineering samples
-  before rev 3 keep `1.3.0~1` because newer binaries require rev 3 instructions.
-- Standalone AEC and the full AFE share [ESP-SR 2.6.2 and ESP-DL 3.3.13](esphome/components/esp_audio_stack/esp_sr.py).
-  [ESP-SR requires exactly that ESP-DL version](https://components.espressif.com/components/espressif/esp-sr/versions/2.6.2/dependencies).
-  ESP-IDF 6 builds supply the missing integer header to ESP-DL C++ sources only.
-- The AFE uses [official GMF AI Audio 1.2.0](https://github.com/espressif/esp-gmf/releases/tag/v1.2)
-  at [commit `622c7e1`](https://github.com/espressif/esp-gmf/tree/622c7e1e0e0ed1a9742b51d5f00a118baf554700/elements/gmf_ai_audio).
-  The adapter uses the official manager callbacks.
+Use the silicon revision reported by the chip. The board name can set
+`esp32.engineering_sample` automatically. Keep it `true` for rev 1.3 and
+`false` for production rev 3.x. Changing the setting to unlock a newer
+library can produce a firmware that fails to boot.
 
-Audio Stack 2026.12.0 retains ESP-SR 2.6.0, ESP-DL 3.3.15 and GMF AI Audio 1.1.2.
-`gmf_source` remains available for explicitly identified local experiments. See
-[development dependency identity](esphome/components/esp_afe/README.md#dependency-identity-for-development-builds).
+| Library in 2027.1.0-dev | ESP32-S3 and P4 rev 3.x | P4 engineering sample, including rev 1.3 |
+|---|---|---|
+| ESP-SR | 3.0.0 | 2.6.2 |
+| ESP-DL | 3.3.17 | 3.3.13 |
+| esp_codec_dev | 2.0.0-rc2 | 2.0.0-beta5 |
+| esp_audio_effects | 1.4.6 | 1.3.0~1 |
+| GMF AFE | Manager from 1.2.0 with GMF Core 1.2.0 | Full GMF AI Audio 1.2.0 |
+
+The build selects libraries for the features you enable. Standalone AEC,
+the AFE and optional transmit noise suppression share [one ESP-SR
+selection](esphome/components/esp_audio_stack/esp_sr.py). The optional wake
+filter continues to use ESP-DSP 1.8.2. See [the GMF dependency
+details](esphome/components/esp_afe/README.md#dependency-identity-for-development-builds).
+
 Check the firmware lockfile and qualify capture, playback and echo cancellation on
 the target device after changing a dependency.
 

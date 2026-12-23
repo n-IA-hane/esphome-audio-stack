@@ -49,8 +49,14 @@ Configuration variables:
 ------------------------
 
 - **id** (*Optional*, :ref:`config-id`): Manually specify the processor ID.
-- **type** (*Optional*, string): AFE profile, ``sr``, ``vc`` or ``fd``.
-  Defaults to ``sr``.
+- **type** (*Optional*, string) selects ``sr`` (default), ``vc``, ``fd`` or
+  ``far_field``. The latter requires two microphones and ESP-SR 3 on S3 or production P4.
+- **aecnet1** (*Optional*, boolean) enables neural echo cancellation on
+  ESP-SR 3. Defaults to ``false``. When enabled, omit the WebRTC NS switch
+  and leave ``ns_enabled`` off. Choose ``fd`` or ``far_field``. With no explicit
+  type the model selects ``fd`` for one microphone and ``far_field`` for two.
+- **mic_spacing_mm** (*Optional*, float) gives the measured distance
+  between two microphones in millimetres. Requires ESP-SR 3.
 - **mode** (*Optional*, string): ``low_cost`` or ``high_perf``. Defaults to
   ``low_cost``.
 - **input_format** (*Optional*, string): ESP-SR input layout. Leave ``auto`` for

@@ -32,6 +32,11 @@ struct CaptureFrame {
   uint8_t channels;
   uint8_t stride;
   uint8_t slots[2];
+#if defined(USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE) && defined(USE_ESP_AUDIO_STACK_SR_V3)
+  // SR3 supplies separate borrowed PCM planes. Keep the second base address
+  // so the capture queue can interleave them in its existing copy.
+  const void* second_plane{nullptr};
+#endif
 };
 
 class AudioCaptureObserver {

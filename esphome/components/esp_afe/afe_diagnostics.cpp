@@ -71,15 +71,31 @@ const char *EspAfe::memory_alloc_mode_to_str_() const {
 
 void EspAfe::dump_config() {
   ESP_LOGCONFIG(TAG, "ESP AFE (Audio Front End):");
-  const char *type_name = (this->afe_type_ == AFE_TYPE_SR) ? "SR" : (this->afe_type_ == 3) ? "FD" : "VC";
+  const char *type_name = (this->afe_type_ == AFE_TYPE_SR) ? "SR" : (this->afe_type_ == 3) ? "FD" :
+                            (this->afe_type_ == 4) ? "FAR_FIELD" : "VC";
   ESP_LOGCONFIG(TAG, "  Type: %s", type_name);
   ESP_LOGCONFIG(TAG, "  Mode: %s", this->afe_mode_ == AFE_MODE_LOW_COST ? "LOW_COST" : "HIGH_PERF");
   ESP_LOGCONFIG(TAG, "  Microphones: transport=%d, afe=%d", this->mic_num_, this->afe_mic_channels_());
-  ESP_LOGCONFIG(TAG, "  AEC: %s (filter_length=%d, nlp=%s)",
-                this->aec_enabled_.load(std::memory_order_relaxed) ? "ON" : "OFF", this->aec_filter_length_,
-                aec_nlp_level_name(this->aec_nlp_level_));
-  ESP_LOGCONFIG(TAG, "  AEC scratch: ~12 KB internal (always allocated, "
-                     "live-toggle via esp-sr vtable; off-at-boot still pays the cost)");
+  const char *echo_engine = nullptr;
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+  ESP_LOGCONFIG(TAG, "  ESP-SR 3.0.0");
+  if (this->afe_type_ == AFE_TYPE_FAR_FIELD) echo_engine = "DRAEC";
+#ifdef USE_ESP_AFE_MIC_LAYOUT
+  ESP_LOGCONFIG(TAG, "  Microphone spacing: %.2f mm", this->mic_spacing_mm_);
+#endif
+#ifdef USE_ESP_AFE_AECNET1
+  if (this->afe_type_ == ESP_AFE_AECNET1_TYPE) echo_engine = "AECNet1";
+#endif
+#else
+  ESP_LOGCONFIG(TAG, "  ESP-SR 2.6.2 (P4 engineering sample)");
+#endif
+  const char *aec_state = this->aec_enabled_.load(std::memory_order_relaxed) ? "ON" : "OFF";
+  if (echo_engine != nullptr) {
+    ESP_LOGCONFIG(TAG, "  AEC: %s (%s)", aec_state, echo_engine);
+  } else {
+    ESP_LOGCONFIG(TAG, "  AEC: %s (filter_length=%d, nlp=%s)", aec_state, this->aec_filter_length_,
+                  aec_nlp_level_name(this->aec_nlp_level_));
+  }
   ESP_LOGCONFIG(TAG, "  NS: %s (WebRTC)", this->ns_enabled_.load(std::memory_order_relaxed) ? "ON" : "OFF");
   ESP_LOGCONFIG(TAG, "  VAD: %s (mode=%d, speech=%dms, noise=%dms, delay=%dms)",
                 this->vad_enabled_.load(std::memory_order_relaxed) ? "ON" : "OFF", this->vad_mode_,

@@ -81,13 +81,14 @@ target_link_libraries(probe PRIVATE gate consumer vendor)
 
 
 @pytest.mark.parametrize('idf_major', [5, 6])
-def test_esp_dl_integer_prerequisite_is_scoped_to_cpp_on_idf6(tmp_path, idf_major):
+@pytest.mark.parametrize('dl_version', ['3.3.13', '3.3.17'])
+def test_esp_dl_integer_prerequisite_is_scoped_to_cpp_on_idf6(tmp_path, idf_major, dl_version):
     compat = ROOT / 'esphome/components/esp_audio_stack/idf_components/esp_dl_compat'
     (tmp_path / 'dl.cpp').write_text('''
 #if EXPECT_STDINT
 static_assert(sizeof(uint8_t) == 1);
 #elif defined(UINT8_MAX)
-#error unexpected integer header on IDF 5
+#error unexpected forced integer header
 #endif
 ''')
     other = '''
@@ -104,13 +105,18 @@ set(IDF_VERSION_MAJOR {idf_major})
 add_library(dl STATIC dl.cpp dl.c)
 add_library(fft INTERFACE)
 file(WRITE "${{CMAKE_CURRENT_SOURCE_DIR}}/idf_component.yml" "version: 0.9.0")
-target_compile_definitions(dl PRIVATE EXPECT_STDINT={int(idf_major >= 6)})
+file(WRITE "${{CMAKE_CURRENT_SOURCE_DIR}}/dl-manifest/idf_component.yml" "version: {dl_version}")
+target_compile_definitions(dl PRIVATE EXPECT_STDINT={int(idf_major >= 6 and dl_version == '3.3.13')})
 function(idf_component_register)
   if(NOT "${{ARGV}}" STREQUAL "REQUIRES;espressif__esp-dl;espressif__dl_fft")
     message(FATAL_ERROR "ESP-DL must load before its adapter")
   endif()
 endfunction()
 function(idf_component_get_property out component prop)
+  if(component STREQUAL "espressif__esp-dl" AND prop STREQUAL "COMPONENT_DIR")
+    set(${{out}} "${{CMAKE_CURRENT_SOURCE_DIR}}/dl-manifest" PARENT_SCOPE)
+    return()
+  endif()
   if(component STREQUAL "espressif__dl_fft" AND prop STREQUAL "COMPONENT_LIB")
     set(${{out}} fft PARENT_SCOPE)
     return()

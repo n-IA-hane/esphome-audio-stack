@@ -93,11 +93,15 @@ class HostRing {
 };
 using RingBufferPtr=std::unique_ptr<HostRing>;
 inline RingBufferPtr create_nosplit_prefer_psram(size_t bytes,const char*){return std::make_unique<HostRing>(bytes);}
-struct ESPAudioStack {AudioCaptureObserver *observer=nullptr;uint32_t generation=10;bool failed=false;
+struct ESPAudioStack {AudioCaptureObserver *capture_observer_=nullptr;uint32_t generation=10;bool failed=false;
+#ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
+ void capture_afe_outputs(const int16_t*,const int16_t*,size_t);
+ void capture_audio_(const CaptureFrame&);
+#endif
  unsigned consumers=1;void *capture_token=nullptr;bool admit=true;
  bool register_mic_consumer(void *token){if(!admit)return false;assert(capture_token==nullptr);capture_token=token;++consumers;return true;}
  void unregister_mic_consumer(void *token){assert(capture_token==token);capture_token=nullptr;--consumers;}
- void set_capture_observer(AudioCaptureObserver *p){observer=p;}uint32_t capture_generation(){return generation;}bool has_failed_session(){return failed;}};
+ void set_capture_observer(AudioCaptureObserver *p){capture_observer_=p;}uint32_t capture_generation(){return generation;}bool has_failed_session(){return failed;}};
 struct ESPAudioStackMicrophone {std::atomic<bool> muted=false;unsigned listeners=1,starts=0,stops=0;
  bool get_mute_state(){return muted;}void start(){if(listeners<16){++listeners;++starts;}}void stop(){assert(listeners);--listeners;++stops;}};
 }

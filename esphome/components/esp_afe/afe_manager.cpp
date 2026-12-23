@@ -31,6 +31,8 @@
 #ifdef USE_ESP_AFE_WAKENET
 #include <cstdlib>
 #include <esp_wn_models.h>
+#endif
+#if defined(USE_ESP_AFE_WAKENET) || defined(USE_ESP_AFE_AECNET1)
 extern "C" srmodel_list_t *audio_stack_sr_models();
 #endif
 
@@ -61,6 +63,11 @@ int EspAfe::effective_feed_task_stack_size(int requested, const afe_config_t *co
 }
 
 aec_mode_t EspAfe::derive_aec_mode_() const {
+#ifdef USE_ESP_AFE_AECNET1
+  // Only the configured profile selects the model. Switching to another
+  // runtime preset retains its original algorithm and switching back restores it.
+  if (this->afe_type_ == ESP_AFE_AECNET1_TYPE) return AEC_MODE_AECNET1;
+#endif
   const bool high = (this->afe_mode_ == AFE_MODE_HIGH_PERF);
   switch (this->afe_type_) {
     case AFE_TYPE_SR:
@@ -68,6 +75,10 @@ aec_mode_t EspAfe::derive_aec_mode_() const {
     case 3:  // AFE_TYPE_FD (esp-sr 2.4+, value matches the upstream enum)
       // AEC_MODE_FD_HIGH_PERF = 6, AEC_MODE_FD_LOW_COST = 5.
       return static_cast<aec_mode_t>(high ? 6 : 5);
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+    case AFE_TYPE_FAR_FIELD:
+      return high ? AEC_MODE_DR_HIGH_PERF : AEC_MODE_DR_LOW_COST;
+#endif
     default:  // AFE_TYPE_VC
       return high ? AEC_MODE_VOIP_HIGH_PERF : AEC_MODE_VOIP_LOW_COST;
   }
@@ -97,6 +108,9 @@ void EspAfe::configure_afe_features_(afe_config_t *cfg, int afe_mic_channels) {
   cfg->se_init = afe_mic_channels >= 2;
 
   cfg->ns_init = this->ns_enabled_.load(std::memory_order_relaxed);
+#ifdef USE_ESP_AFE_AECNET1
+  cfg->ns_init = false;
+#endif
 #ifdef USE_ESP_AFE_P4_MONO_NS
   if (this->use_post_ns_()) cfg->ns_init = false;
 #endif
@@ -144,8 +158,6 @@ void EspAfe::configure_afe_features_(afe_config_t *cfg, int afe_mic_channels) {
   // on the current processed-output behavior so BSS/raw-output selection is
   // unchanged for WS3/P4.
   cfg->fixed_first_channel = afe_mic_channels <= 1;
-
-  afe_config_check(cfg);
 }
 
 #ifdef USE_ESP_AFE_WAKENET
@@ -177,12 +189,10 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
   if (afe_mic_channels >= 2) {
     this->se_enabled_.store(true, std::memory_order_relaxed);
   }
-  // Stack-allocated input format string. Default preserves the established
-  // "MR" / "MMR" shape; an optional override selects Espressif's documented
-  // "MMNR" dual-mic layout without changing the transport-facing mic channel
-  // count.
+  // An override can reserve a zero-filled slot without changing the
+  // physical microphone count. Automatic layouts remain MR and MMR.
   char fmt[5];
-  if (afe_mic_channels >= 2 && this->input_format_override_[0] != '\0') {
+  if (this->input_format_override_[0] != '\0') {
     std::strncpy(fmt, this->input_format_override_, sizeof(fmt) - 1);
     fmt[sizeof(fmt) - 1] = '\0';
   } else {
@@ -192,13 +202,30 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
     fmt[afe_mic_channels + 1] = '\0';
   }
 
-#ifdef USE_ESP_AFE_WAKENET
+#if defined(USE_ESP_AFE_WAKENET) || defined(USE_ESP_AFE_AECNET1)
   auto *models = audio_stack_sr_models();
 #else
   constexpr auto models = nullptr;
 #endif
-  afe_config_t *cfg =
-      afe_config_init(fmt, models, static_cast<afe_type_t>(this->afe_type_), static_cast<afe_mode_t>(this->afe_mode_));
+#ifdef USE_ESP_AFE_AECNET1
+  if (this->afe_type_ == ESP_AFE_AECNET1_TYPE &&
+      (models == nullptr || esp_srmodel_exists(models, const_cast<char *>("aecnet1")) < 0 ||
+       esp_aec_handle_from_mode(AEC_MODE_AECNET1) == nullptr)) {
+    ESP_LOGE(TAG, "Requested AECNet1 model or engine is unavailable");
+    return false;
+  }
+#endif
+  const auto type = static_cast<afe_type_t>(this->afe_type_);
+  const auto mode = static_cast<afe_mode_t>(this->afe_mode_);
+#ifdef USE_ESP_AFE_MIC_LAYOUT
+  // The layout is copied by ESP-SR. Coordinates follow the two PCM inputs.
+  const float half = this->mic_spacing_mm_ / 2000.0f;
+  const plane_coord_t coords[] = {{-half, 0, 0}, {half, 0, 0}};
+  const afe_input_layout_t layout{fmt, coords};
+  afe_config_t *cfg = afe_config_init_with_layout(&layout, models, type, mode);
+#else
+  afe_config_t *cfg = afe_config_init(fmt, models, type, mode);
+#endif
 
   if (cfg == nullptr) {
     ESP_LOGE(TAG, "afe_config_init failed for input_format=%s type=%d mode=%d", fmt, this->afe_type_, this->afe_mode_);
@@ -206,6 +233,23 @@ bool EspAfe::build_instance_(AfeInstance *instance) {
   }
 
   this->configure_afe_features_(cfg, afe_mic_channels);
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+  if (afe_config_check(cfg) == nullptr || cfg->afe_type != type) {
+    ESP_LOGE(TAG, "ESP-SR rejected the requested AFE type");
+    afe_config_free(cfg);
+    return false;
+  }
+#else
+  afe_config_check(cfg);
+#endif
+#ifdef USE_ESP_AFE_AECNET1
+  if (type == ESP_AFE_AECNET1_TYPE && (!cfg->aec_init || cfg->aec_mode != AEC_MODE_AECNET1 || cfg->ns_init ||
+                                    (afe_mic_channels == 2 && !cfg->se_init))) {
+    ESP_LOGE(TAG, "ESP-SR rejected the requested AECNet1 configuration");
+    afe_config_free(cfg);
+    return false;
+  }
+#endif
 #ifdef USE_ESP_AFE_WAKENET
   if (!cfg->wakenet_init || cfg->wakenet_model_name == nullptr ||
       std::strcmp(cfg->wakenet_model_name, this->wake_model_) != 0 || cfg->wakenet_model_name_2 != nullptr) {

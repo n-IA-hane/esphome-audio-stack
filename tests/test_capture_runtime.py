@@ -11,6 +11,8 @@ import wave
 
 import pytest
 
+from test_speaker_backpressure_runtime import method
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "esphome/components/esp_audio_capture"
 spec = importlib.util.spec_from_file_location(
@@ -20,9 +22,7 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 
-@pytest.fixture(scope="module", params=[100, 1000], ids=["100hz", "1000hz"])
-def binary(tmp_path_factory, request):
-    directory = tmp_path_factory.mktemp("capture")
+def compile_capture(directory, main, *flags):
     (directory / "observer.h").write_text(
         "#define USE_ESP_AUDIO_STACK_CAPTURE\n"
         + (
@@ -45,7 +45,7 @@ def binary(tmp_path_factory, request):
             and not line.startswith('#include "esp_audio_capture')
         )
         (directory / destination).write_text(code)
-    for name in ("main.cpp", "host.h"):
+    for name in (main, "host.h"):
         (directory / name).write_bytes(
             (ROOT / "tests/fixtures/capture" / name).read_bytes()
         )
@@ -55,7 +55,7 @@ def binary(tmp_path_factory, request):
             "g++",
             "-std=c++17",
             "-pthread",
-            f"-DCAPTURE_TEST_TICK_RATE_HZ={request.param}",
+            *flags,
             "-Wall",
             "-Wextra",
             "-Werror",
@@ -63,7 +63,7 @@ def binary(tmp_path_factory, request):
             "-Wno-unused-variable",
             "-fsanitize=address,undefined",
             "-fno-omit-frame-pointer",
-            str(directory / "main.cpp"),
+            str(directory / main),
             "-o",
             str(exe),
         ],
@@ -72,6 +72,30 @@ def binary(tmp_path_factory, request):
     )
     assert result.returncode == 0, result.stderr
     return exe
+
+
+@pytest.fixture(scope="module", params=[100, 1000], ids=["100hz", "1000hz"])
+def binary(tmp_path_factory, request):
+    return compile_capture(tmp_path_factory.mktemp("capture"), "main.cpp",
+                           f"-DCAPTURE_TEST_TICK_RATE_HZ={request.param}")
+
+
+@pytest.mark.parametrize("sr3", [False, True], ids=["sr2-interleaved", "sr3-planar"])
+def test_gmf_fetch_to_capture_queue(tmp_path, sr3):
+    """Keep the separated pair and selected mono PCM independent across SR layouts."""
+    components = ROOT / "esphome/components"
+    stack = (components / "esp_audio_stack/audio_capture.cpp").read_text()
+    stream = (components / "esp_afe/afe_stream.cpp").read_text()
+    (tmp_path / "dispatch.inc").write_text(
+        method(stack, "void ESPAudioStack::capture_afe_outputs(") + "\n"
+        + method(stack, "void ESPAudioStack::capture_audio_(const CaptureFrame &view)")
+    )
+    (tmp_path / "fetch.inc").write_text(method(stream, "void EspAfe::manager_result_cb_("))
+    flags = ["-DUSE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE"]
+    if sr3:
+        flags.append("-DUSE_ESP_AUDIO_STACK_SR_V3")
+    exe = compile_capture(tmp_path, "afe_planes.cpp", *flags)
+    subprocess.run([str(exe)], check=True)
 
 
 @pytest.mark.parametrize(

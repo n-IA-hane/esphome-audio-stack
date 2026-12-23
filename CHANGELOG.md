@@ -1,6 +1,22 @@
 # Changelog
 
-## 2026.12.2-dev
+## 2027.1.0-dev
+
+- ESP32-S3 and production ESP32-P4 builds now use ESP-SR 3.0.0, ESP-DL
+  3.3.17 and the 2.0.0-rc2 codec driver. [P4 rev 1.3 keeps its own
+  dependency set](README.md#choosing-the-right-p4-revision).
+- [Try the far-field profile](esphome/components/esp_afe/README.md#trying-esp-sr-3)
+  with the measured distance between two microphones. Neural echo cancellation
+  with AECNet1 is optional. Existing examples leave the model out.
+- Reject microphone layouts that disagree with the number of inputs. Honor
+  the unused slot in a single-mic MNR layout and read separated channels
+  correctly from both generations of ESP-SR.
+- Retry incomplete codec shutdown before reopening I2S. Keep the previous
+  audio profile if ESP-SR rejects a switch.
+- Compare echo delay across playback starts with
+  `tools/capture_audio.py --analyze --echo-delay` and multiple capture folders.
+
+## 2026.12.2
 
 - **Configuration change for standalone AEC.** Use `filter_length` 2, 4 or 8
   for SR and FD modes. Validation now rejects incompatible lengths before

@@ -49,7 +49,6 @@ from esphome.const import (
     CONF_TYPE,
     Framework,
 )
-from esphome.core import CORE
 
 CODEOWNERS = ["@n-IA-hane"]
 DEPENDENCIES = ["esp32"]
@@ -131,9 +130,9 @@ CODEC_KIND = {
 }
 RATE_CVT_PERF_TYPES = ("speed", "memory")
 
-# Keep realtime audio builds reproducible. Select the pre-v3 P4 binary during code generation.
+# Keep realtime audio builds reproducible.
 ESP_AUDIO_EFFECTS_REF = "1.4.6"
-ESP_CODEC_DEV_REF = "2.0.0-beta5"
+ESP_CODEC_DEV_REF = "2.0.0-rc2"
 
 I2S_OPTIONAL_MCLK = cv.Any(
     cv.int_range(min=-1, max=-1),
@@ -749,6 +748,21 @@ def _add_config_setters(var, config, setters):
         cg.add(setter(config[key]))
 
 
+def _add_audio_dependencies(has_hardware_codec: bool) -> None:
+    from .esp_sr import is_legacy_p4
+
+    # Effects 1.4+ require P4 revision 3.0 instructions. Keep the matching
+    # codec baseline for engineering samples without changing the IDF target.
+    legacy = is_legacy_p4()
+    add_idf_component(
+        name="espressif/esp_audio_effects", ref="1.3.0~1" if legacy else ESP_AUDIO_EFFECTS_REF
+    )
+    if has_hardware_codec:
+        add_idf_component(
+            name="espressif/esp_codec_dev", ref="2.0.0-beta5" if legacy else ESP_CODEC_DEV_REF
+        )
+
+
 async def to_code(config):
     # Reuse the installed official helper without loading or instantiating an I2S bus.
     add_extra_build_file(
@@ -777,14 +791,7 @@ async def to_code(config):
 
     has_hardware_codec = CONF_CODEC in config
     has_output_codec = has_hardware_codec and CONF_OUTPUT in config[CONF_CODEC]
-    audio_effects_ref = ESP_AUDIO_EFFECTS_REF
-    if get_esp32_variant() == VARIANT_ESP32P4 and CORE.config["esp32"].get("engineering_sample", False):
-        # Espressif 1.4+ binaries require P4 revision 3.0 instructions. Keep the
-        # supported pre-v3 binary revision used by the coordinated baseline.
-        audio_effects_ref = "1.3.0~1"
-    add_idf_component(name="espressif/esp_audio_effects", ref=audio_effects_ref)
-    if has_hardware_codec:
-        add_idf_component(name="espressif/esp_codec_dev", ref=ESP_CODEC_DEV_REF)
+    _add_audio_dependencies(has_hardware_codec)
     await cg.register_component(var, config)
 
     # Define USE_ESP_AUDIO_STACK so other components know it's available

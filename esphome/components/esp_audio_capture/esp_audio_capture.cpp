@@ -248,9 +248,14 @@ void ESPAudioCapture::on_capture_frame(const CaptureFrame& frame) {
       if (contiguous) {
         memcpy(out, in, bytes);
       } else {
+        const uint8_t* inputs[2] = {in, in};
+#if defined(USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE) && defined(USE_ESP_AUDIO_STACK_SR_V3)
+        if (frame.second_plane != nullptr)
+          inputs[1] = static_cast<const uint8_t*>(frame.second_plane);
+#endif
         for (size_t i = 0; i < frame.frames; i++)
           for (uint8_t ch = 0; ch < frame.channels; ch++) {
-            memcpy(out, in + (i * frame.stride + frame.slots[ch]) * sample_bytes, sample_bytes);
+            memcpy(out, inputs[ch] + (i * frame.stride + frame.slots[ch]) * sample_bytes, sample_bytes);
             out += sample_bytes;
           }
       }

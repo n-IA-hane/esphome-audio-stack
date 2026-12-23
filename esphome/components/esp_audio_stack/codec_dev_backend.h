@@ -109,7 +109,7 @@ class CodecDevBackend {
   void set_output_mute(bool mute);
   bool set_input_gain(float gain_db, bool opening = false);
   bool set_input_channel_gain(uint8_t channel, float gain_db, bool opening = false);
-  // Match esp_codec_dev 2.0.0-beta5, including its ES7210 boundary behavior.
+  // Match both supported esp_codec_dev versions, including ES7210 gain boundaries.
   float normalize_input_gain(float gain_db) const;
 #ifdef USE_ESP_AUDIO_STACK_HARDWARE_GAIN_CONTROL
   struct GainReadback {
@@ -179,6 +179,8 @@ class CodecDevBackend {
 
   bool prepared_{false};
   bool open_{false};
+  bool rx_needs_close_{false};
+  bool tx_needs_close_{false};
 
 #ifdef USE_ESP_AUDIO_STACK_CODEC_AW88298
   GPIOPin *aw88298_reset_pin_{nullptr};

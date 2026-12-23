@@ -95,6 +95,9 @@ jobs:
           - 05-stereo-i2s-downmix
           - 06-dual-mic-afe-bss
           - 07-stereo-i2s-afe-bss
+          - s3-aecnet1
+          - p4-aecnet1
+          - p4-engineering-sample
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -121,15 +124,32 @@ jobs:
           head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=checkout, text=True).strip()
           assert head == os.environ['GITHUB_SHA'], 'The compile checkout differs from the event source'
           subprocess.run(['git', 'diff', '--exit-code', '--', 'esphome/components'], cwd=checkout, check=True)
-          example = checkout / 'examples' / (os.environ['EXAMPLE'] + '.yaml')
-          original = example.read_text()
-          remote = 'github://n-IA-hane/esphome-audio-stack@main'
-          assert original.count(remote) == 1, 'Expected one distributed component source'
+          import yaml
+          variant = os.environ['EXAMPLE']
           component_root = checkout / 'esphome/components'
-          directory = Path(os.environ['RUNNER_TEMP']) / 'audio-optional' / os.environ['EXAMPLE']
+          directory = Path(os.environ['RUNNER_TEMP']) / 'audio-optional' / variant
           directory.mkdir(parents=True, exist_ok=True)
           configuration = directory / 'device.yaml'
-          configuration.write_text(original.replace(remote, json.dumps({'type': 'local', 'path': str(component_root)})))
+          if variant.startswith('p4-'):
+              example = checkout / 'tests/components/esp_afe/test.esp32-p4-gmf-idf.yaml'
+              doc = yaml.safe_load(example.read_text())
+              doc['external_components'] = [{'source': str(component_root), 'components': ['esp_audio_stack', 'esp_afe']}]
+              if variant == 'p4-engineering-sample':
+                  doc['esp32']['board'] = 'esp32-p4-evboard'
+              else:
+                  doc['esp_afe'].update(type='far_field', aecnet1=True, mic_spacing_mm=50)
+              source = yaml.safe_dump(doc)
+          else:
+              name = '06-dual-mic-afe-bss' if variant == 's3-aecnet1' else variant
+              example = checkout / 'examples' / (name + '.yaml')
+              original = example.read_text()
+              remote = 'github://n-IA-hane/esphome-audio-stack@main'
+              assert original.count(remote) == 1, 'Expected one distributed component source'
+              source = original.replace(remote, json.dumps({'type': 'local', 'path': str(component_root)}))
+              if variant == 's3-aecnet1':
+                  assert source.count('  type: sr') == 1
+                  source = source.replace('  type: sr', '  aecnet1: true\n  mic_spacing_mm: 44\n  type: far_field')
+          configuration.write_text(source)
           (directory / 'secrets.yaml').write_text('wifi_ssid: test-network\nwifi_password: test-password\n')
           CORE.config_path = configuration
           validated = read_config({})
@@ -159,6 +179,47 @@ jobs:
           mkdir -p test-results
           set -o pipefail
           python -m esphome compile "$CI_CONFIGURATION" 2>&1 | tee test-results/optional-audio.log
+      - name: Verify the silicon path and linked echo engine
+        env:
+          EXAMPLE: ${{ matrix.example }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          root = Path(os.environ['CI_CONFIGURATION']).parent
+          build, = (root / '.esphome/build').glob('*/build')
+          selected = os.environ['EXAMPLE']
+          neural = selected.endswith('-aecnet1')
+          legacy = selected == 'p4-engineering-sample'
+          sdk = json.loads((build / 'config/sdkconfig.json').read_text())
+          lock = yaml.safe_load((build.parent / 'dependencies.lock').read_text())['dependencies']
+          assert bool(sdk.get('ESP32P4_SELECTS_REV_LESS_V3')) == legacy
+          assert lock['espressif/esp-sr']['version'] == ('2.6.2' if legacy else '3.0.0')
+          assert lock['espressif/esp-dl']['version'] == ('3.3.13' if legacy else '3.3.17')
+          assert bool(sdk.get('SR_AECN_AECNET1')) == neural
+          symbols = subprocess.check_output(['nm', str(build / 'firmware.elf')], text=True)
+          assert ('esp_aec_aecnet1' in symbols) == neural
+          versions = {name: package['version'] for name, package in lock.items()
+                      if name.startswith('espressif/')}
+          assert versions['espressif/esp_audio_effects'] == ('1.3.0~1' if legacy else '1.4.6')
+          if 'espressif/esp_codec_dev' in versions:
+              assert versions['espressif/esp_codec_dev'] == ('2.0.0-beta5' if legacy else '2.0.0-rc2')
+          firmware = (build / 'firmware.ota.bin').read_bytes()
+          blob = b''
+          if neural:
+              blob = (build / 'esp-idf/audio_stack_nsnet/srmodels/srmodels.bin').read_bytes()
+              assert b'aecnet1' in blob and blob in firmware
+          Path('test-results/optional-audio-build.json').write_text(json.dumps({
+              'example': selected, 'engineering_sample': legacy, 'dependencies': versions,
+              'aecnet1': neural, 'model_bytes': len(blob),
+              'firmware_bytes': len(firmware), 'firmware_sha256': hashlib.sha256(firmware).hexdigest(),
+          }, indent=2) + '\n')
+          PY
       - name: Preserve firmware build evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -167,4 +228,5 @@ jobs:
           path: |
             test-results/optional-audio.log
             test-results/optional-audio-source.json
+            test-results/optional-audio-build.json
           if-no-files-found: error

@@ -195,12 +195,12 @@ quoted for another board.
 ## Dependencies
 
 - ESP32 only, restricted to S3 and P4 variants (enforced in `_validate_esp32_variant`).
-- Uses `espressif/esp-sr` 2.6.2 through ESPHome's IDF component manager and
-  wraps its low-level `afe_aec` helper. No independent ESP-DSP requirement is
-  added for the supported S3/P4 targets. The lockfile/build manifest records the
-  exact transitive dependency set for each firmware.
-- Selects `espressif/esp-dl` 3.3.13 as required by ESP-SR 2.6.2. On ESP-IDF 6,
-  the build supplies the missing integer header only to ESP-DL C++ sources.
+- ESP32-S3 and production P4 use ESP-SR 3.0.0 with ESP-DL 3.3.17.
+  P4 engineering samples, including rev 1.3, keep ESP-SR 2.6.2 and
+  ESP-DL 3.3.13. Only this older ESP-DL needs the integer header fix on IDF 6.
+- The standalone processor wraps the low-level `afe_aec` helper.
+  [AECNet1 and microphone spacing](../esp_afe/README.md#trying-esp-sr-3)
+  are options of the full `esp_afe` processor.
 - Implements [`AudioProcessor`](../esp_audio_stack/README.md), so it can be referenced by any component that accepts that interface.
 
 ## Logging

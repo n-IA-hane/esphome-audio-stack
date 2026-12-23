@@ -5,16 +5,16 @@
 
 idf_component_register(SRCS "model.cpp" REQUIRES espressif__esp-sr)
 
-# ESP-SR has a single global registry. Pack selected wake and call models
+# ESP-SR has a single global registry. Pack all selected speech models
 # together, using the vendor's target-specific file selection and naming.
 idf_component_get_property(sr espressif__esp-sr COMPONENT_DIR)
 idf_build_get_property(python PYTHON)
 set(packer "${sr}/model/movemodel.py")
 set(output "${CMAKE_CURRENT_BINARY_DIR}/srmodels/srmodels.bin")
-file(STRINGS "${SDKCONFIG}" enabled REGEX "^CONFIG_SR_(WN_WN|NSN_NSNET)[A-Za-z0-9_]+=y$")
+file(STRINGS "${SDKCONFIG}" enabled REGEX "^CONFIG_SR_(WN_WN|NSN_NSNET|AECN_AECNET|VADN_VADNET)[A-Za-z0-9_]+=y$")
 set(model_inputs)
 foreach(option IN LISTS enabled)
-  string(REGEX REPLACE "^CONFIG_SR_(WN|NSN)_(.+)=y$" "\\2" name "${option}")
+  string(REGEX REPLACE "^CONFIG_SR_(WN|NSN|AECN|VADN)_(.+)=y$" "\\2" name "${option}")
   string(TOLOWER "${name}" name)
   file(GLOB files "${sr}/model/*_model/${name}/*")
   list(APPEND model_inputs ${files})

@@ -92,6 +92,48 @@ Enabling `vad_enable_channel_trigger` does not install a VADNet model.
 before attributing any recognition change to separation. For calls, also
 [compare the audio at the receiver](../../../docs/AUDIO_TUNING.md#evaluate-source-separation-in-calls).
 
+## Trying ESP-SR 3
+
+Use Audio Stack from `dev` on an ESP32-S3 or production ESP32-P4.
+A P4 rev 1.3 uses the [engineering sample build](../../../README.md#choosing-the-right-p4-revision).
+ESPHome rejects the three new options there before compiling.
+
+For two microphones, start with the [dual-mic example](../../../examples/06-dual-mic-afe-bss.yaml).
+Keep both microphone signals separate through `mic_mix: passthrough`, supply
+the playback reference and feed the AFE at 16 kHz. Replace the processor
+block with the following and use the actual distance between microphone
+centres in millimetres. Omit the distance if you have no measurement.
+
+```yaml
+esp_afe:
+  id: processor
+  type: far_field
+  mic_num: 2
+  se_enabled: true
+  mic_spacing_mm: 44
+  ns_enabled: false
+  aecnet1: false
+```
+
+With this configuration the far-field profile uses the DRAEC echo canceller.
+Listen to a recording while music is playing, then change only
+`aecnet1` to `true` and rebuild. Repeat at the same volume and distance.
+Compare your own voice as well as the remaining music. Check free memory,
+dropped frames and wake word accuracy with the full application running.
+
+**AECNet1 costs flash, PSRAM and processor time.** Its model alone adds
+about 682 KiB. Check [Espressif's resource measurements](https://docs.espressif.com/projects/esp-sr/en/latest/audio_front_end/README.html#resource-usage)
+before enabling it on a busy S3. The model includes noise suppression.
+Omit `ns_enabled` or set it to `false` and remove any `esp_afe` switch for
+`ns` in this build. No distributed example enables the model.
+
+For one microphone use `type: fd`, `mic_num: 1` and `se_enabled: false`.
+Omit `mic_spacing_mm`. With `aecnet1: true`, leaving out `type` selects
+`fd` for one microphone and `far_field` for two. If a runtime preset
+changes the type, its usual echo canceller takes over. Return to the
+configured type to use AECNet1 again. The optional model works independently
+of WakeNet and Micro Wake Word.
+
 ## Microphone layout
 
 The default input format follows `mic_num`: `MR` for one microphone and `MMR`
@@ -250,7 +292,9 @@ esp_afe:
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `id` | ID | auto-generated | Explicit ID when another block must reference the component |
-| `type` | string | `sr` | AFE type: `sr` (speech recognition), `vc` (voice communication) or `fd` (full-duplex AFE, esp-sr 2.4+) |
+| `type` | string | `sr` | Choose `sr`, `vc`, `fd` or the two-microphone ESP-SR 3 `far_field` profile. See the [AECNet1 defaults](#trying-esp-sr-3). |
+| `aecnet1` | bool | **false** | Use neural echo cancellation with `fd` or `far_field` on ESP-SR 3. |
+| `mic_spacing_mm` | float | unset | Positive distance between two microphones in millimetres on ESP-SR 3. |
 | `mode` | string | `low_cost` | AFE mode: `low_cost` or `high_perf` |
 | `mic_num` | int | `1` | Number of microphones (1 or 2). Dual-mic configs must enable `se_enabled`; SE/BSS is structural for two-mic AFE |
 | `input_format` | string | `auto` | Internal processor roles: `mr`, `mnr`, `mmr`, `mmnr`. Auto selects MR/MMR from `mic_num`; physical slot selection belongs to the parent. |
@@ -259,7 +303,7 @@ esp_afe:
 | `aec_enabled` | bool | **true** | Enable acoustic echo cancellation |
 | `aec_filter_length` | int | `4` | ESP-SR filter-length parameter (1-8). Effective time coverage depends on the selected engine/frame shape; tune it from measured echo-tail behavior. |
 | `aec_nlp_level` | string | `aggressive` | ESP-SR nonlinear echo suppression level: `normal`, `aggressive`, or `very_aggressive`. Lower levels preserve near-end wake speech better while playback is active; higher levels suppress speaker leakage harder |
-| `ns_enabled` | bool | **true** | Enable noise suppression (WebRTC engine) |
+| `ns_enabled` | bool | **true** | Enable WebRTC noise suppression. Disabled and unavailable in AECNet1 builds. |
 | `agc_enabled` | bool | **true** | Enable automatic gain control. Uses ESP-SR's WebRTC stage for one mic and an explicit post-AFE WebRTC stage for two mics |
 | `se_enabled` | bool | **false** | Enable Speech Enhancement / spatial source separation. Required for `mic_num: 2`; dual-mic AFE treats SE/BSS as structural and does not expose a runtime SE switch |
 | `vad_enabled` | bool | **false** | Enable voice activity detection |
@@ -820,17 +864,23 @@ see the repository `THIRD_PARTY_NOTICES.md`.
 ## Dependency identity for development builds
 
 AEC and AFE share the [ESP-SR dependency selection](../esp_audio_stack/esp_sr.py).
-ESP-SR 2.6.2 requires ESP-DL 3.3.13 for kernel registration. The AFE uses
-official `espressif/esp-gmf` commit `622c7e1e0e0ed1a9742b51d5f00a118baf554700`
-(GMF AI Audio 1.2.0), which accepts ESP-SR 2.6.* and uses GMF Core 1.2.x.
-The manager settings keep feed/fetch stacks internal on P4 and in PSRAM on S3.
-Existing channel mapping, mode choices and external MWW processing are unchanged.
+ESP-SR 3.0.0 requires ESP-DL 3.3.17. The complete [GMF AI Audio
+1.2.0 manifest](https://github.com/espressif/esp-gmf/blob/622c7e1e0e0ed1a9742b51d5f00a118baf554700/elements/gmf_ai_audio/idf_component.yml)
+requires ESP-SR 2.6.*. The ESP-SR 3 build uses the same upstream manager
+source and header with GMF Core 1.2.0. CMake downloads the GMF AI Audio 1.2.0
+archive from Espressif on first use, verifies its SHA-256 and extracts those
+files and the license into the build directory.
 
-For an unpublished GMF candidate, `gmf_source` accepts the local directory that
-contains its `idf_component.yml` (the `elements/gmf_ai_audio` directory). Record
-its upstream revision and the dirty source hash with the firmware artifacts.
-Omit it for the published pinned dependency. This override changes the source of
-the same GMF component; it does not select a second AFE implementation.
+The engineering sample build keeps ESP-SR 2.6.2, ESP-DL 3.3.13 and the
+complete GMF component from [commit 622c7e1](https://github.com/espressif/esp-gmf/tree/622c7e1e0e0ed1a9742b51d5f00a118baf554700/elements/gmf_ai_audio).
+Both paths keep feed and fetch task stacks in internal memory on P4 and
+in PSRAM on S3.
+
+For a local manager build, point `gmf_source` at `elements/gmf_ai_audio`.
+The ESP-SR 3 adapter takes `src/esp_gmf_afe_manager.c`,
+`include/esp_gmf_afe_manager.h` and `LICENSE` from that directory.
+Engineering samples use the complete local component, including
+`idf_component.yml`. Record the source revision with the firmware.
 
 Earlier qualification records used compatibility-fork commit
 `b1e077aa5fd34e937752712f94b1a515d459b116`; retain their original source identities.

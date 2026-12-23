@@ -674,15 +674,24 @@ bool CodecDevBackend::open(const SampleConfig *tx_config, const SampleConfig *rx
   if (this->open_) {
     return true;
   }
+  // A failed data shutdown in esp_codec_dev 2.0.0-rc2 blocks reopening.
+  // Finish it before either side can reconfigure the shared I2S bus.
+  if (this->rx_needs_close_ || this->tx_needs_close_) {
+    this->close();
+    if (this->rx_needs_close_ || this->tx_needs_close_) return false;
+  }
 
   // Match Espressif's TDM codec-dev tests: bring up playback first, then record,
   // so the TX side has configured the shared clock before RX starts consuming it.
   if (this->tx_dev_ != nullptr && tx_config != nullptr) {
     esp_codec_dev_sample_info_t fs{};
     if (!this->make_tx_sample_info_(*tx_config, fs)) return false;
+    // Even a failed open may need a final close after a partial rollback.
+    this->tx_needs_close_ = true;
     int ret = esp_codec_dev_open(this->tx_dev_, &fs);
     if (ret != ESP_CODEC_DEV_OK) {
       ESP_LOGE(TAG, "Failed to open TX codec device: %d", ret);
+      this->close();
       return false;
     }
 
@@ -690,12 +699,11 @@ bool CodecDevBackend::open(const SampleConfig *tx_config, const SampleConfig *rx
   }
   if (this->rx_dev_ != nullptr && rx_config != nullptr) {
     auto fs = make_sample_info_(*rx_config);
+    this->rx_needs_close_ = true;
     int ret = esp_codec_dev_open(this->rx_dev_, &fs);
     if (ret != ESP_CODEC_DEV_OK) {
       ESP_LOGE(TAG, "Failed to open RX codec device: %d", ret);
-      if (this->tx_dev_ != nullptr) {
-        esp_codec_dev_close(this->tx_dev_);
-      }
+      this->close();
       return false;
     }
     if (this->es7210_.enabled) {
@@ -704,14 +712,12 @@ bool CodecDevBackend::open(const SampleConfig *tx_config, const SampleConfig *rx
         gains_ok = this->set_input_channel_gain(this->es7210_.ref_channel, this->es7210_.ref_channel_gain_db, true) && gains_ok;
       }
       if (!gains_ok) {
-        esp_codec_dev_close(this->rx_dev_);
-        if (this->tx_dev_ != nullptr) esp_codec_dev_close(this->tx_dev_);
+        this->close();
         return false;
       }
     } else if (this->input_codec_.enabled) {
       if (!this->set_input_gain(this->input_codec_.input_gain_db, true)) {
-        esp_codec_dev_close(this->rx_dev_);
-        if (this->tx_dev_ != nullptr) esp_codec_dev_close(this->tx_dev_);
+        this->close();
         return false;
       }
     }
@@ -722,18 +728,12 @@ bool CodecDevBackend::open(const SampleConfig *tx_config, const SampleConfig *rx
        !this->read_layout_(ESP_CODEC_DEV_TYPE_IN, *rx_config, this->rx_layout_)) ||
       (tx_config != nullptr && this->tx_dev_ != nullptr && !this->tx_dma_layout_matches(*tx_config))) {
     ESP_LOGE(TAG, "Codec stream layout does not match the requested audio format");
-    if (this->rx_dev_ != nullptr) esp_codec_dev_close(this->rx_dev_);
-    if (this->tx_dev_ != nullptr) esp_codec_dev_close(this->tx_dev_);
-    this->rx_layout_ = {};
-    this->tx_layout_ = {};
+    this->close();
     return false;
   }
 #ifdef USE_ESP_AUDIO_STACK_CODEC_AW88298
   if (!this->apply_aw88298_tdm_framing_(this->tx_layout_)) {
-    if (this->rx_dev_ != nullptr) esp_codec_dev_close(this->rx_dev_);
-    if (this->tx_dev_ != nullptr) esp_codec_dev_close(this->tx_dev_);
-    this->rx_layout_ = {};
-    this->tx_layout_ = {};
+    this->close();
     return false;
   }
 #endif
@@ -796,14 +796,13 @@ bool CodecDevBackend::apply_aw88298_tdm_framing_(const StreamLayout &layout) {
 void CodecDevBackend::close() {
   this->rx_layout_ = {};
   this->tx_layout_ = {};
-  if (!this->open_) {
-    return;
+  if (this->rx_needs_close_) {
+    this->rx_needs_close_ = esp_codec_dev_close(this->rx_dev_) != ESP_CODEC_DEV_OK;
+    if (this->rx_needs_close_) ESP_LOGW(TAG, "RX codec shutdown incomplete");
   }
-  if (this->rx_dev_ != nullptr) {
-    esp_codec_dev_close(this->rx_dev_);
-  }
-  if (this->tx_dev_ != nullptr) {
-    esp_codec_dev_close(this->tx_dev_);
+  if (this->tx_needs_close_) {
+    this->tx_needs_close_ = esp_codec_dev_close(this->tx_dev_) != ESP_CODEC_DEV_OK;
+    if (this->tx_needs_close_) ESP_LOGW(TAG, "TX codec shutdown incomplete");
   }
   this->open_ = false;
 }
@@ -1035,6 +1034,8 @@ void CodecDevBackend::teardown() {
 #endif
   this->prepared_ = false;
   this->open_ = false;
+  this->rx_needs_close_ = false;
+  this->tx_needs_close_ = false;
   this->rx_layout_ = {};
   this->tx_layout_ = {};
 }

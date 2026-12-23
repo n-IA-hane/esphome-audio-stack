@@ -263,8 +263,13 @@ void EspAfe::manager_result_cb_(afe_fetch_result_t *result, void *ctx) {
     return;
   }
 #ifdef USE_ESP_AUDIO_STACK_CAPTURE
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+  const int raw_channels = result->channel_num;
+#else
+  const int raw_channels = result->raw_data_channels;
+#endif
   self->last_fetch_trigger_channel_id_.store(result->trigger_channel_id, std::memory_order_relaxed);
-  self->last_fetch_raw_data_channels_.store(result->raw_data_channels, std::memory_order_relaxed);
+  self->last_fetch_raw_data_channels_.store(raw_channels, std::memory_order_relaxed);
   self->last_fetch_data_size_.store(result->data_size, std::memory_order_relaxed);
 #endif
 #ifdef USE_ESP_AFE_WAKENET
@@ -297,12 +302,19 @@ void EspAfe::manager_result_cb_(afe_fetch_result_t *result, void *ctx) {
 #ifdef USE_ESP_AUDIO_STACK_AFE_OUTPUT_CAPTURE
   // Preserve selected PCM admission first. Vendor outputs remain borrowed
   // only until this callback returns; the observer copies into its own queue.
-  // Stereo capture accepts at most 16384 PCM bytes, so this bound also keeps
-  // all interleaved offset arithmetic within the proven three-channel span.
-  if (self->raw_capture_parent_ != nullptr && result->raw_data != nullptr && result->raw_data_channels == 3 &&
-      result->trigger_channel_id >= 0 && result->trigger_channel_id < 3 && result->data_size <= 8192) {
-    self->raw_capture_parent_->capture_afe_outputs(result->raw_data, result->data,
-                                                 result->data_size / sizeof(int16_t));
+  // Stereo capture accepts at most 16384 PCM bytes.
+  if (self->raw_capture_parent_ != nullptr && result->data_size <= 8192) {
+    const auto *separated = result->raw_data;
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+    // SR3 exports separated planes, optionally followed by an NLP bypass.
+    // The mono selection is valid even when no separated pair is available.
+    if (self->afe_mic_channels_() != 2 || raw_channels < 2)
+      separated = nullptr;
+#else
+    if (separated == nullptr || raw_channels != 3 || result->trigger_channel_id < 0 || result->trigger_channel_id >= 3)
+      return;
+#endif
+    self->raw_capture_parent_->capture_afe_outputs(separated, result->data, result->data_size / sizeof(int16_t));
   }
 #endif
 }

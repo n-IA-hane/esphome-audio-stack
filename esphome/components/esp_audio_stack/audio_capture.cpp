@@ -18,7 +18,13 @@ void ESPAudioStack::capture_afe_outputs(const int16_t *separated, const int16_t 
     return;
   const auto generation = this->capture_generation();
   const auto timestamp_us = static_cast<uint64_t>(esp_timer_get_time());
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+  if (separated != nullptr)
+    this->capture_audio_({CapturePoint::AFE_SEPARATED, separated, frames, 16000, generation, timestamp_us,
+                          16, 2, 1, {0, 0}, separated + frames});
+#else
   this->capture_audio_({CapturePoint::AFE_SEPARATED, separated, frames, 16000, generation, timestamp_us, 16, 2, 3, {0, 1}});
+#endif
   this->capture_audio_({CapturePoint::AFE_SELECTED, selected, frames, 16000, generation, timestamp_us, 16, 1, 1, {0, 0}});
 }
 #endif

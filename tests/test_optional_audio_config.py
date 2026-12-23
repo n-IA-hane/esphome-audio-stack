@@ -100,23 +100,21 @@ def test_optional_feature_composition(tmp_path, variant):
         manifest = yaml.safe_load((tmp_path / "build/src/idf_component.yml").read_text())
         deps = manifest["dependencies"]
         assert deps["espressif/esp_audio_effects"]["version"] == "1.4.6"
+        assert deps["espressif/esp_codec_dev"]["version"] == "2.0.0-rc2"
         assert "espressif/esp-dsp" not in deps
         if variant != "raw":
-            assert deps["espressif/esp-sr"]["version"] == "2.6.2"
-            assert deps["espressif/esp-dl"]["version"] == "3.3.13"
+            assert deps["espressif/esp-sr"]["version"] == "3.0.0"
+            assert deps["espressif/esp-dl"]["version"] == "3.3.17"
             assert Path(deps["esp_dl_compat"]["path"], "CMakeLists.txt").is_file()
         else:
             assert not {"espressif/esp-sr", "espressif/esp-dl", "esp_dl_compat"} & deps.keys()
+        assert "espressif/gmf_ai_audio" not in deps
+        assert "esp_sr_model_selection" not in deps
         if variant == "afe":
-            assert deps["espressif/gmf_ai_audio"] == {
-                "git": "https://github.com/espressif/esp-gmf.git",
-                "version": "622c7e1e0e0ed1a9742b51d5f00a118baf554700",
-                "path": "elements/gmf_ai_audio",
-            }
-            assert Path(deps["esp_sr_model_selection"]["path"], "CMakeLists.txt").is_file()
+            assert deps["espressif/gmf_core"]["version"] == "1.2.0"
+            assert Path(deps["audio_stack_afe_manager"]["path"], "CMakeLists.txt").is_file()
         else:
-            assert "espressif/gmf_ai_audio" not in deps
-            assert "esp_sr_model_selection" not in deps
+            assert not {"espressif/gmf_core", "audio_stack_afe_manager"} & deps.keys()
         defines = (tmp_path / "build/src/esphome/core/defines.h").read_text()
         for feature in ("MIC_DOWNMIX", "CAPTURE", "HARDWARE_GAIN_CONTROL"):
             assert (f"#define USE_ESP_AUDIO_STACK_{feature}" in defines) == (
@@ -190,6 +188,13 @@ external_components:
     assert deps["espressif/esp_audio_effects"]["version"] == "1.3.0~1"
     assert deps["espressif/esp-sr"]["version"] == "2.6.2"
     assert deps["espressif/esp-dl"]["version"] == "3.3.13"
+    assert deps["espressif/gmf_ai_audio"] == {
+        "git": "https://github.com/espressif/esp-gmf.git",
+        "version": "622c7e1e0e0ed1a9742b51d5f00a118baf554700",
+        "path": "elements/gmf_ai_audio",
+    }
+    assert Path(deps["esp_sr_model_selection"]["path"], "CMakeLists.txt").is_file()
+    assert "audio_stack_afe_manager" not in deps
     assert deps["espressif/esp_codec_dev"]["version"] == "2.0.0-beta5"
 
 

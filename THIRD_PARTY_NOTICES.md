@@ -11,7 +11,7 @@ Component Manager when the corresponding YAML feature is used:
 | `espressif/esp_codec_dev` | Hardware codec control and codec-backed I2S. |
 | `espressif/esp-sr`, `espressif/esp-dl` | Standalone AEC and AFE support. |
 | `espressif/esp-dsp` | Optional microphone wake filter (FIR and biquad processing). |
-| `espressif/gmf_ai_audio` | Single-mic and dual-mic GMF-backed AFE pipeline. ESPHome fetches `elements/gmf_ai_audio` from `https://github.com/espressif/esp-gmf.git` at ref `622c7e1e0e0ed1a9742b51d5f00a118baf554700`. |
+| `espressif/gmf_ai_audio`, `espressif/gmf_core` | Single-mic and dual-mic AFE. ESP-SR 3 uses the manager source, header and license from [GMF AI Audio 1.2.0](https://components.espressif.com/components/espressif/gmf_ai_audio/versions/1.2.0) with GMF Core 1.2.0. Engineering samples use the [full component at 622c7e1](https://github.com/espressif/esp-gmf/tree/622c7e1e0e0ed1a9742b51d5f00a118baf554700/elements/gmf_ai_audio). |
 
 Their upstream licenses apply. Firmware using Espressif-restricted components is
 intended for Espressif products/SoCs.

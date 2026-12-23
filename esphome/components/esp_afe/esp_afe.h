@@ -164,6 +164,9 @@ class EspAfe final : public Component, public AudioProcessor {
   }
 
   // Config setters (called from Python codegen)
+#ifdef USE_ESP_AFE_MIC_LAYOUT
+  void set_mic_spacing_mm(float mm) { this->mic_spacing_mm_ = mm; }
+#endif
   void set_afe_type(int type) { this->afe_type_ = type; }
   void set_afe_mode(int mode) { this->afe_mode_ = mode; }
   void set_mic_num(int num) { this->mic_num_ = num; }
@@ -171,7 +174,12 @@ class EspAfe final : public Component, public AudioProcessor {
   void set_aec_filter_length(int len) { this->aec_filter_length_ = len; }
   void set_aec_nlp_level(int level) { this->aec_nlp_level_ = level; }
   void set_se_enabled(bool en) { this->se_enabled_.store(en, std::memory_order_relaxed); }
-  void set_ns_enabled(bool en) { this->ns_enabled_.store(en, std::memory_order_relaxed); }
+  void set_ns_enabled(bool en) {
+#ifdef USE_ESP_AFE_AECNET1
+    en = false;
+#endif
+    this->ns_enabled_.store(en, std::memory_order_relaxed);
+  }
   void set_vad_enabled(bool en) { this->vad_enabled_.store(en, std::memory_order_relaxed); }
   void set_vad_mode(int mode) { this->vad_mode_ = mode; }
   void set_vad_min_speech_ms(int ms) { this->vad_min_speech_ms_ = ms; }
@@ -236,6 +244,10 @@ class EspAfe final : public Component, public AudioProcessor {
         return high ? "sr_high_perf" : "sr_low_cost";
       case 3:
         return high ? "fd_high_perf" : "fd_low_cost";
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+      case 4:
+        return high ? "far_field_high_perf" : "far_field_low_cost";
+#endif
       default:
         return high ? "voip_high_perf" : "voip_low_cost";
     }
@@ -413,6 +425,9 @@ class EspAfe final : public Component, public AudioProcessor {
   esp_audio_stack::RingBufferPtr fetch_output_ring_;
 
   // Config (set from Python, used in setup())
+#ifdef USE_ESP_AFE_MIC_LAYOUT
+  float mic_spacing_mm_{0};
+#endif
   int afe_type_{0};  // AFE_TYPE_SR
   int afe_mode_{0};  // AFE_MODE_LOW_COST
   int mic_num_{1};   // physical microphone channels available from transport

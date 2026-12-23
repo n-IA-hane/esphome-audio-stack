@@ -48,6 +48,10 @@ struct AfeModePreset {
 };
 
 static constexpr AfeModePreset AFE_MODE_PRESETS[] = {
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+    {"far_field_low_cost", AFE_TYPE_FAR_FIELD, AFE_MODE_LOW_COST},
+    {"far_field_high_perf", AFE_TYPE_FAR_FIELD, AFE_MODE_HIGH_PERF},
+#endif
     {"sr_low_cost", AFE_TYPE_SR, AFE_MODE_LOW_COST},         {"sr_high_perf", AFE_TYPE_SR, AFE_MODE_HIGH_PERF},
     {"voip_low_cost", AFE_TYPE_VC, AFE_MODE_LOW_COST},       {"voip_high_perf", AFE_TYPE_VC, AFE_MODE_HIGH_PERF},
     {"fd_low_cost", 3 /* AFE_TYPE_FD */, AFE_MODE_LOW_COST}, {"fd_high_perf", 3 /* AFE_TYPE_FD */, AFE_MODE_HIGH_PERF},
@@ -616,6 +620,9 @@ FeatureControl EspAfe::feature_control(AudioFeature feature) const {
     case AudioFeature::VAD:
       return FeatureControl::RESTART_REQUIRED;
     case AudioFeature::NS:
+#ifdef USE_ESP_AFE_AECNET1
+      return FeatureControl::NOT_SUPPORTED;
+#endif
     case AudioFeature::AGC:
       return FeatureControl::RESTART_REQUIRED;
     case AudioFeature::SE:
@@ -643,12 +650,19 @@ bool EspAfe::set_feature(AudioFeature feature, bool enabled) {
 }
 
 bool EspAfe::reconfigure(int type, int mode) {
+#ifdef USE_ESP_AUDIO_STACK_SR_V3
+  if (type == AFE_TYPE_FAR_FIELD && this->afe_mic_channels_() < 2) {
+    ESP_LOGW(TAG, "Far-field processing requires two microphones");
+    return false;
+  }
+#endif
   int old_type = this->afe_type_;
   int old_mode = this->afe_mode_;
   this->afe_type_ = type;
   this->afe_mode_ = mode;
   if (this->recreate_instance_(false)) {
-    const char *type_name = (this->afe_type_ == AFE_TYPE_SR) ? "SR" : (this->afe_type_ == 3) ? "FD" : "VC";
+    const char *type_name = (this->afe_type_ == AFE_TYPE_SR) ? "SR" : (this->afe_type_ == 3) ? "FD" :
+                            (this->afe_type_ == 4) ? "FAR_FIELD" : "VC";
     ESP_LOGI(TAG, "AFE reconfigured: type=%s, mode=%s", type_name,
              this->afe_mode_ == AFE_MODE_LOW_COST ? "LOW_COST" : "HIGH_PERF");
     return true;
@@ -812,7 +826,15 @@ void EspAfe::reconfigure_task_loop_() {
 
 bool EspAfe::enable_aec() { return this->set_aec_enabled_runtime_(true); }
 bool EspAfe::disable_aec() { return this->set_aec_enabled_runtime_(false); }
-bool EspAfe::enable_ns() { return this->set_reinit_flag_(this->ns_enabled_, true, "ns_enabled"); }
+bool EspAfe::enable_ns() {
+#ifdef USE_ESP_AFE_AECNET1
+  // The neural profile owns residual echo and noise suppression. A preset
+  // change must not leave a second suppressor armed on the return to it.
+  return false;
+#else
+  return this->set_reinit_flag_(this->ns_enabled_, true, "ns_enabled");
+#endif
+}
 bool EspAfe::disable_ns() { return this->set_reinit_flag_(this->ns_enabled_, false, "ns_enabled"); }
 bool EspAfe::enable_vad() { return this->set_vad_enabled_runtime_(true); }
 bool EspAfe::disable_vad() { return this->set_vad_enabled_runtime_(false); }
